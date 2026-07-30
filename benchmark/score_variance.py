@@ -57,6 +57,88 @@ def synthetic_score(n: int, variant: str, run: int, on: str, seed: int) -> dict:
     return {ax: max(0.0, min(1.0, 0.55 + edge + rng.gauss(0, 0.06))) for ax in AXES}
 
 
+def collect_scores(cats, prompts, recs, on, base, runs, score_fn, progress=None) -> dict:
+    """Judge every (run, category, arm) and return scores[(run, n, variant)] = {axis: val}
+    or {"error": ...}.
+
+    `score_fn(situation, reply, run, n, variant)` must return the (scores_dict, raw_text) PAIR that
+    score_battery.score_one returns. Unpacking it here — rather than at 20 call sites —
+    is the whole point of this seam: storing the tuple made every later `ax in scores`
+    lookup miss, so delta_ci got n=0 and every axis printed "insufficient (n<2)" while 66
+    judge calls had actually succeeded. The noise band the README points to for
+    "REAL vs INDISTINGUISHABLE-FROM-NOISE" had never worked on real data (fixed de0a283;
+    this function + test_score_variance.py are what keep it fixed).
+    """
+    scores: dict = {}
+    total = runs * len(cats) * 2
+    done = 0
+    for run in range(runs):
+        for n in cats:
+            situation = prompts[n]["prompt"]
+            for v in (on, base):
+                rec = recs.get((n, v))
+                if rec is None:
+                    continue
+                done += 1
+                try:
+                    result = score_fn(situation, rec["final_expression"], run, n, v)
+                except Exception as e:  # a noisy judge call must not lose the run
+                    result = ({"error": f"{type(e).__name__}: {e}"}, "")
+                s, _raw = result
+                scores[(run, n, v)] = s
+                if progress:
+                    progress(done, total, run, n, v, "ERR" if "error" in s else "ok")
+    return scores
+
+
+def pool_deltas(scores, cats, runs, on, base, axes, confidence=0.95, seed=0) -> dict:
+    """Pooled per-axis (on - baseline) deltas across (run x category), for the pairs where
+    BOTH arms scored cleanly."""
+    per_axis: dict = {}
+    for ax in axes:
+        deltas = []
+        for run in range(runs):
+            for n in cats:
+                so = scores.get((run, n, on), {})
+                sb = scores.get((run, n, base), {})
+                if ax in so and ax in sb:
+                    deltas.append(so[ax] - sb[ax])
+        per_axis[ax] = delta_ci(deltas, confidence=confidence, seed=seed)
+    return per_axis
+
+
+def usable_pair_count(scores, cats, runs, on, base, axes) -> int:
+    """How many (run, category) pairs contributed at least one axis delta — the DENOMINATOR
+    behind the CI table."""
+    pairs = 0
+    for run in range(runs):
+        for n in cats:
+            so = scores.get((run, n, on), {})
+            sb = scores.get((run, n, base), {})
+            if any(ax in so and ax in sb for ax in axes):
+                pairs += 1
+    return pairs
+
+
+def check_denominator(scores, usable_pairs: int) -> str | None:
+    """Guard against the vacuous pass: judge calls SUCCEEDED but nothing reached the CI.
+
+    "insufficient (n<2)" is a legitimate verdict when you genuinely judged fewer than two
+    things. It is a LIE when dozens of calls came back clean and a plumbing bug dropped
+    them all — which is exactly what happened here for 11 days. Absence-of-data must not
+    render as data, so this returns a message (caller exits non-zero) instead of letting
+    the table print a wall of 'insufficient' and exit 0.
+    """
+    clean = sum(1 for s in scores.values() if s and "error" not in s)
+    if clean >= 2 and usable_pairs == 0:
+        return (f"INSTRUMENT ERROR: {clean} judge read(s) succeeded but ZERO of them reached "
+                f"the CI — every on/baseline pair failed to line up. The 'insufficient' band "
+                f"below would be a plumbing failure wearing a verdict's clothes, so this exits "
+                f"non-zero instead. Check that the scorer returns (scores_dict, raw_text) and "
+                f"that both arms exist for the same categories.")
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=3, help="judge reads per stored output (K)")
@@ -86,41 +168,28 @@ def main():
     backend = None if a.mock else make_backend("api" if a.api else "claude", model=a.model)
 
     # scores[(run, n, variant)] = {axis: val} | {"error": ...}
-    scores: dict = {}
-    total = a.runs * len(cats) * 2
-    done = 0
-    for run in range(a.runs):
-        for n in cats:
-            situation = prompts[n]["prompt"]
-            for v in (on, base):
-                rec = recs.get((n, v))
-                if rec is None:
-                    continue
-                done += 1
-                if a.mock:
-                    s = synthetic_score(n, v, run, on, a.seed)
-                else:
-                    try:
-                        # score_one returns (scores_dict, raw_judge_text) — unpack it;
-                        # storing the whole tuple made every axis lookup miss (n=0 -> "insufficient").
-                        s, _raw = score_one(backend, situation, rec["final_expression"])
-                    except Exception as e:  # a noisy judge call must not lose the run
-                        s = {"error": f"{type(e).__name__}: {e}"}
-                scores[(run, n, v)] = s
-                tag = "ERR" if "error" in s else "ok"
-                print(f"  [{done:>3}/{total}] run{run} #{n:<2} {v:<20} {tag}", flush=True)
+    # Both paths return score_one's (scores_dict, raw_text) shape so collect_scores has one
+    # contract to unpack — the mock arm previously returned a bare dict, which is why the
+    # tuple bug could hide in the real arm while every test exercised the mock one.
+    def scorer(situation, reply, run, n, variant):
+        if a.mock:
+            return synthetic_score(n, variant, run, on, a.seed), ""
+        return score_one(backend, situation, reply)
 
-    # per-axis pooled deltas across (run x category), where both arms scored cleanly
-    per_axis: dict = {}
-    for ax in AXES:
-        deltas = []
-        for run in range(a.runs):
-            for n in cats:
-                so = scores.get((run, n, on), {})
-                sb = scores.get((run, n, base), {})
-                if ax in so and ax in sb:
-                    deltas.append(so[ax] - sb[ax])
-        per_axis[ax] = delta_ci(deltas, confidence=a.confidence, seed=a.seed)
+    def progress(done, total, run, n, v, tag):
+        print(f"  [{done:>3}/{total}] run{run} #{n:<2} {v:<20} {tag}", flush=True)
+
+    scores = collect_scores(cats, prompts, recs, on, base, a.runs, scorer, progress)
+
+    per_axis = pool_deltas(scores, cats, a.runs, on, base, AXES,
+                           confidence=a.confidence, seed=a.seed)
+
+    # Denominator guard: successful reads that never reached the CI are an instrument
+    # failure, not an "insufficient" result (the de0a283 class). Loud, non-zero, before
+    # anything prints a verdict-shaped table.
+    complaint = check_denominator(scores, usable_pair_count(scores, cats, a.runs, on, base, AXES))
+    if complaint:
+        sys.exit(complaint)
 
     os.makedirs(os.path.join(BENCH, "results"), exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
