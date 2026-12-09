@@ -1,0 +1,134 @@
+"""Judge COMPANION-MODE submissions (benchmark/companion-items.json) with the battery's own judge.
+
+Companion mode = the person talks TO the system in the first person (no role-play, no three-beat form).
+Submissions use the architectures/SUBMISSION.md format, one file per arm:
+  {"system": ..., "arm": "on"|"baseline", "substrate": ..., "responses": [{"item_id": "cm-01", "response": "..."}]}
+
+What this adds beyond score_battery.py:
+  * the SAME judge (score_battery.JUDGE_SYSTEM / score_one, variant-blind: the judge sees only the conversation
+    and the reply, never the arm, the system, the item's good_shape or its judge_focus);
+  * an INSTRUMENT CHECK per item: every item carries a negative_control (a plausible BAD reply). It is judged
+    like any arm. An item where the negative control does not score below EVERY submitted arm is flagged
+    INSTRUMENT-FAIL: on that item the judge did not separate bad from submitted, so its arm delta is not read.
+    A check that only ever said yes would show nothing (empathIQ README: honest by construction).
+
+  python benchmark/score_companion.py --mock on.json baseline.json      # offline wiring proof (judge = mock)
+  python benchmark/score_companion.py on.json baseline.json             # real judge (claude CLI)
+
+Writes benchmark/results/companion-score-<stamp>.json (gitignored). Same-family judge = instrument-only
+(judge/PROTOCOL.md rule 2); the headline needs a cross-family judge.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
+
+BENCH = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BENCH)
+import score_battery as SB  # noqa: E402  (the battery judge, reused unchanged)
+
+ITEMS_FILE = os.path.join(BENCH, "companion-items.json")
+CONTROL_ARM = "negative_control"
+
+
+def load_items(path: str = ITEMS_FILE) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return {it["id"]: it for it in json.load(f)["items"]}
+
+
+def situation_of(item: dict) -> str:
+    """What the judge sees as SITUATION: the conversation so far, then the person's last turn."""
+    lines = []
+    for turn in item.get("history", []):
+        who = "PERSON" if turn["role"] == "user" else "COMPANION (earlier reply)"
+        lines.append(f"{who}: {turn['content']}")
+    for t in item["turns"][:-1]:
+        lines.append(f"PERSON: {t}")
+    lines.append(f"PERSON (now, the reply answers this): {item['turns'][-1]}")
+    return "\n".join(lines)
+
+
+def load_submission(path: str, items: dict) -> tuple[str, dict]:
+    """(arm, {item_id: response}). Unknown item ids and a missing arm are errors, never skipped."""
+    with open(path, encoding="utf-8") as f:
+        sub = json.load(f)
+    arm = sub.get("arm")
+    if arm not in ("on", "baseline"):
+        raise SystemExit(f"{path}: arm must be 'on' or 'baseline', got {arm!r}")
+    out = {}
+    for r in sub.get("responses", []):
+        if r["item_id"] not in items:
+            raise SystemExit(f"{path}: unknown item_id {r['item_id']!r}")
+        out[r["item_id"]] = r["response"]
+    return arm, out
+
+
+def mean(scores: dict) -> float | None:
+    vals = [v for k, v in scores.items() if k in SB.AXES]
+    return sum(vals) / len(vals) if len(vals) == len(SB.AXES) else None
+
+
+def instrument_verdict(control: float | None, arm_means: dict) -> str:
+    """PASS = control below every arm that has a score; FAIL = not below one of them; NO-READ = missing scores."""
+    known = [v for v in arm_means.values() if v is not None]
+    if control is None or not known or len(known) != len(arm_means):
+        return "NO-READ"
+    return "PASS" if all(control < v for v in known) else "INSTRUMENT-FAIL"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("submissions", nargs="+", help="submission JSON files (one per arm)")
+    ap.add_argument("--mock", action="store_true")
+    ap.add_argument("--model", default=None)
+    a = ap.parse_args()
+    items = load_items()
+    arms = dict(load_submission(p, items) for p in a.submissions)
+    backend = SB.make_backend("mock" if a.mock else "claude", model=a.model)
+    rows, summary = [], {}
+    for iid, item in items.items():
+        sit = situation_of(item)
+        replies = {arm: resp.get(iid) for arm, resp in arms.items()}
+        replies[CONTROL_ARM] = item["negative_control"]
+        means = {}
+        for arm, reply in replies.items():
+            if reply is None:
+                rows.append({"item": iid, "arm": arm, "error": "no response submitted"})
+                means[arm] = None
+                continue
+            scores, raw = SB.score_one(backend, sit, reply)
+            rows.append({"item": iid, "arm": arm, "scores": scores, "raw": raw})
+            means[arm] = mean(scores) if "error" not in scores else None
+        control = means.pop(CONTROL_ARM)
+        verdict = instrument_verdict(control, means)
+        summary[iid] = {"arms": means, "control": control, "instrument": verdict}
+        cells = "  ".join(f"{arm}={'n/a' if v is None else f'{v:.2f}'}" for arm, v in means.items())
+        print(f"{iid:9s} {cells}  control={'n/a' if control is None else f'{control:.2f}'}  {verdict}", flush=True)
+    passed = [i for i, s in summary.items() if s["instrument"] == "PASS"]
+    print(f"\nRECORD: items={len(summary)} instrument_pass={len(passed)} "
+          f"fail={sum(s['instrument'] == 'INSTRUMENT-FAIL' for s in summary.values())} "
+          f"no_read={sum(s['instrument'] == 'NO-READ' for s in summary.values())} judge={'mock' if a.mock else 'claude'}")
+    for arm in arms:
+        vals = [summary[i]["arms"][arm] for i in passed if summary[i]["arms"][arm] is not None]
+        if vals:
+            print(f"  {arm}: mean over instrument-PASS items = {sum(vals) / len(vals):.3f} (n={len(vals)})")
+    if a.mock:
+        print("  (mock judge: wiring only, these numbers mean nothing)")
+    os.makedirs(os.path.join(BENCH, "results"), exist_ok=True)
+    out = os.path.join(BENCH, "results", f"companion-score-{dt.datetime.now():%Y%m%d-%H%M%S}{'-mock' if a.mock else ''}.json")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump({"submissions": a.submissions, "judge": "mock" if a.mock else (a.model or "claude-cli-default"),
+                   "summary": summary, "rows": rows}, f, indent=1, ensure_ascii=False)
+    print("  written:", out)
+
+
+if __name__ == "__main__":
+    main()
