@@ -71,6 +71,21 @@ def load_submission(path: str, items: dict) -> tuple[str, dict]:
     return arm, out
 
 
+def load_arms(paths: list[str], items: dict) -> dict:
+    """{arm: {item_id: response}} for every file. Two files with the same arm, or an arm that does not answer
+    every item, are errors: a silent overwrite or a silent gap would change the result without saying so."""
+    arms = {}
+    for p in paths:
+        arm, resp = load_submission(p, items)
+        if arm in arms:
+            raise SystemExit(f"{p}: a second submission for arm {arm!r}")
+        missing = sorted(set(items) - set(resp))
+        if missing:
+            raise SystemExit(f"{p}: arm {arm!r} has no response for {missing}")
+        arms[arm] = resp
+    return arms
+
+
 def mean(scores: dict) -> float | None:
     vals = [v for k, v in scores.items() if k in SB.AXES]
     return sum(vals) / len(vals) if len(vals) == len(SB.AXES) else None
@@ -91,7 +106,7 @@ def main():
     ap.add_argument("--model", default=None)
     a = ap.parse_args()
     items = load_items()
-    arms = dict(load_submission(p, items) for p in a.submissions)
+    arms = load_arms(a.submissions, items)
     backend = SB.make_backend("mock" if a.mock else "claude", model=a.model)
     rows, summary = [], {}
     for iid, item in items.items():
