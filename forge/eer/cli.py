@@ -38,13 +38,14 @@ def _quickstart_text(prog: str) -> str:
     return f"""\
 empathIQ — build an empathy architecture and test it for real.
 
-No command given, so here's how to start. You need Python 3 and the `claude`
-CLI — no API key, no setup:
+New here? One command walks you through a whole test — no flags to learn, and
+it explains each step as it happens. This is the recommended start:
 
-  New here? Let it walk you through one test, no flags to learn:
      python benchmark/walkthrough.py
 
-Or drive it directly:
+Everything below is the manual version, for when you know your way around.
+
+Drive it directly:
 
   1. instant offline check — proves it runs (fake text, ~2 sec)
      python {prog} run --personality sol --input "I keep starting things and not finishing" --mock --live
@@ -52,13 +53,14 @@ Or drive it directly:
   2. the real thing — real model output via your claude CLI (~4 min)
      python {prog} run --personality sol --input "I keep starting things and not finishing" --live
 
-  3. the experiment — full architecture vs. ablated, same input (~10 min)
-     python {prog} ab --personality sol --input "I keep starting things and not finishing" --variants A_full,B_no_EMPA,D_first_order_only --live
+  3. the experiment — full architecture vs. a stripped-down one, same input (~10 min)
+     python {prog} ab --personality sol --input "I keep starting things and not finishing"
 
-More:
-  python {prog} blocks          list the 16 empathy blocks
-  python {prog} graphs          list available graphs (the wirings)
-  python {prog} personalities   list the characters you can run
+Look anything up (so nothing stays cryptic):
+  python {prog} blocks          the 16 empathy blocks — each with what it does
+  python {prog} graphs          the wirings (which blocks run, in what order)
+  python {prog} variants        what A_full / B_no_EMPA / D_first_order_only mean
+  python {prog} personalities   the characters you can run
   python {prog} new             build a personality (guided — just run it)
   python {prog} chat -h         chat with a personality (--demo plays a sample)
   python {prog} -h              full argument help
@@ -222,6 +224,36 @@ def cmd_graphs(_a):
         except Exception as e:  # a malformed graph file shouldn't break the listing
             print(f"  {name}  (could not parse: {type(e).__name__})")
     print('\nTry one:  python empathiq.py run --personality sol --input "..." --live')
+
+
+def cmd_variants(_a):
+    """Decode the variant names `ab` / run_battery use, in plain words.
+    Grounded in _variant_overrides above — the single source of what each name does."""
+    empa = blockmod.BLOCKS.get("EMPA")
+    empa_name = empa.name if empa else "the Empathy block"
+    print("A variant is ONE version of the architecture — the same blocks, with some")
+    print("switched off — so you can measure what a block actually contributes. The")
+    print("`ab` command runs several side by side on the same input.\n")
+    print("The three the benchmark uses by default:\n")
+    _entry("A_full   (also: full)",
+           "The whole architecture — every block runs. The real, complete version, and "
+           "the baseline the others are compared against.")
+    _entry("B_no_EMPA",
+           f"The full stack minus ONE block: here EMPA ({empa_name}). Drop it to see what "
+           "empathy-specific phrasing adds. The pattern no_<BLOCK> works for any block id "
+           "from `blocks` (e.g. no_REFL, no_QTX).")
+    _entry("D_first_order_only   (also: first_order_only)",
+           "The bare baseline: only INPUT, LIT, RESP, FINAL run — read the words, respond, "
+           "done. None of the deeper motivation / belief / reflection blocks. The shallow "
+           "end, to show the deep blocks are doing something.")
+    print("  The naming pattern, in general:")
+    print("    full / A_full        every block (no change)")
+    print("    no_<BLOCK>           full, minus that one block           (e.g. no_EMPA)")
+    print("    only_<A+B+C>         just those blocks, plus the INPUT/FINAL scaffold")
+    print("    first_order_only     just INPUT, LIT, RESP, FINAL")
+    print("\n  See the blocks:  python empathiq.py blocks")
+    print('  Compare them  :  python empathiq.py ab --personality sol --input "..." '
+          "--variants A_full,B_no_EMPA,D_first_order_only --live")
 
 
 def cmd_personalities(_a):
@@ -488,7 +520,9 @@ def cmd_chat(a):
 
             def prog(node, block, output, dt, ran, _t=n_blocks, _c=counter):
                 _c["k"] += 1
-                print(f"    [{_c['k']:>2}/{_t}] {node:<6} {'ok' if ran else 'XX'} {dt / 1000:4.1f}s",
+                _bn = block.name if block else node   # plain name so MECH/QTX/DTFX aren't ciphers
+                print(f"    [{_c['k']:>2}/{_t}] {node:<6} {_bn:28.28} "
+                      f"{'ok' if ran else 'XX'} {dt / 1000:4.1f}s",
                       flush=True)
         reply = _run_one(p, utterance, backend, "A_full", progress=prog).final_expression
         print(f"\n  {name}: {reply}\n", flush=True)
@@ -535,6 +569,7 @@ def build_parser() -> argparse.ArgumentParser:
                          help="show each block's version, reads/writes, and the instruction it runs")
     _blocks.set_defaults(func=cmd_blocks)
     sub.add_parser("graphs").set_defaults(func=cmd_graphs)
+    sub.add_parser("variants").set_defaults(func=cmd_variants)
     sub.add_parser("personalities").set_defaults(func=cmd_personalities)
 
     d = sub.add_parser("diagram"); d.add_argument("spec"); d.set_defaults(func=cmd_diagram)
@@ -591,6 +626,25 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     if getattr(args, "func", None) is None:
         print(_quickstart_text(os.path.basename(sys.argv[0]) or "eer.py"))
+        # A first-timer who just ran the bare command is exactly who the guided
+        # walkthrough is for — offer to launch it, but only at an interactive
+        # terminal (piped / scripted use must stay non-interactive).
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            try:
+                ans = input("\n  Press Enter to start the guided walkthrough, "
+                            "or type a command name (e.g. blocks) to run that instead: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return
+            if ans == "":
+                import subprocess
+                repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
+                    os.path.abspath(__file__))))
+                wt = os.path.join(repo_root, "benchmark", "walkthrough.py")
+                subprocess.run([sys.executable, wt])
+            else:
+                import shlex
+                main(shlex.split(ans))
         return
     try:
         args.func(args)

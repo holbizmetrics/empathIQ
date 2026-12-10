@@ -76,6 +76,19 @@ def main():
     tag = "mock" if a.mock else "real"
     out_path = os.path.join(BENCH, "results", f"battery-{stamp}-{tag}.jsonl")
 
+    n_runs = len(cats) * len(variants)
+    if kind == "mock":
+        print(f"\nempathIQ battery — DRY RUN (--mock): {n_runs} run(s), placeholder text, instant.")
+        print("Every block shows 0.0s because no model is called; this just shows the structure.")
+        print("Drop --mock for real replies.\n")
+    else:
+        print(f"\nempathIQ battery — {n_runs} run(s): {len(cats)} scenario(s) x {len(variants)} variant(s).")
+        print("Each line below is ONE empathy block finishing, and each block is a separate call to")
+        print(f"the {backend.name} model — the seconds are just how long that one call took. They vary")
+        print("(roughly 5-25s each); that is normal, not random. INPUT shows 0.0s because it only")
+        print("reads your text and never calls the model. Many calls back to back, so a wide real")
+        print("battery runs for several minutes. Scope it with --only / --variants.\n")
+
     rows = []
     speaker = BackgroundSpeaker() if a.speak else None
     with open(out_path, "w", encoding="utf-8") as out:
@@ -88,7 +101,8 @@ def main():
                 def _progress(node, block, output, dt, ran, _tot=n_blocks, _s=seen,
                               _vb=a.live, _full=a.full, _sp=speaker):
                     _s["k"] += 1
-                    print(f"        [{_s['k']:>2}/{_tot}] {node:<6} "
+                    _bn = block.name if block else node   # plain name so MECH/QTX/DTFX aren't ciphers
+                    print(f"        [{_s['k']:>2}/{_tot}] {node:<6} {_bn:28.28} "
                           f"{'ok ' if ran else 'XX '}{dt / 1000:5.1f}s", flush=True)
                     if _full and output:
                         for _gl in _gutter_lines(output, gutter="               | "):
