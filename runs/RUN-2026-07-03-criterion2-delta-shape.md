@@ -50,6 +50,12 @@ passes: **11/11 categories.** 9/11 replicate within |Δ| ≤ 0.16; the two large
   outputs; generation variance is untested at this sample size.
 - **Frame axes, not the C-rubric** — criterion #2 for the C1–C10 empathy dimensions still needs
   its own scored data.
+- **Bundle-level, not per-block** — this verdict is on the `A_full`-vs-`D_first_order_only`
+  *bundle* contrast. Per-block ablation deltas remain confounded by the wildcard reads
+  (`$.analysis.*`), a knowingly-accepted v0.1 limitation (ROADMAP flip-gate **criterion #4** /
+  CHANGELOG / README known-limitation 3). The bundle contrast is consistent with that
+  acceptance; a per-block criterion #2 reading is not closable until the reads are tightened
+  and re-validated.
 - Dr-Webb alternate arm (P2's third item) has never been generated for any variant — named gap.
 
 ## Verdict contribution
