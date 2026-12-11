@@ -106,6 +106,33 @@ with tempfile.TemporaryDirectory() as d:
     except SystemExit:
         check("missing item refused (negative case)", True)
 
+    def sub_raw(name, responses):   # a submission with arbitrary (possibly malformed) responses
+        path = os.path.join(d, name)
+        json.dump({"arm": "on", "responses": responses}, open(path, "w"))
+        return path
+    # a duplicate item_id used to silently overwrite the earlier reply (last wins)
+    try:
+        SC.load_submission(sub_raw("dup.json",
+                           [{"item_id": full[0], "response": "a"}, {"item_id": full[0], "response": "b"}]), items)
+        check("duplicate item_id refused", False)
+    except SystemExit as e:
+        check("duplicate item_id refused (negative case)", "duplicate item_id" in str(e))
+    try:
+        SC.load_submission(sub_raw("empty.json", [{"item_id": full[0], "response": "   "}]), items)
+        check("empty response refused", False)
+    except SystemExit as e:
+        check("empty response refused (negative case)", "empty or non-text" in str(e))
+    try:
+        SC.load_submission(sub_raw("nontext.json", [{"item_id": full[0], "response": 42}]), items)
+        check("non-text response refused", False)
+    except SystemExit as e:
+        check("non-text response refused (negative case)", "empty or non-text" in str(e))
+    try:
+        SC.load_submission(sub_raw("noid.json", [{"response": "no id here"}]), items)
+        check("response without item_id refused", False)
+    except SystemExit as e:
+        check("response without item_id refused (negative case)", "no 'item_id'" in str(e))
+
 lo, hi = SR.bootstrap_ci([0.5, 0.5, 0.5, 0.5])
 check("bootstrap CI of a constant is that constant", lo == hi == 0.5)
 lo, hi = SR.bootstrap_ci([-1.0, 1.0, -1.0, 1.0, 0.0])

@@ -65,9 +65,19 @@ def load_submission(path: str, items: dict) -> tuple[str, dict]:
         raise SystemExit(f"{path}: arm must be 'on' or 'baseline', got {arm!r}")
     out = {}
     for r in sub.get("responses", []):
-        if r["item_id"] not in items:
-            raise SystemExit(f"{path}: unknown item_id {r['item_id']!r}")
-        out[r["item_id"]] = r["response"]
+        iid = r.get("item_id")
+        if iid is None:
+            raise SystemExit(f"{path}: a response entry has no 'item_id'")
+        if iid not in items:
+            raise SystemExit(f"{path}: unknown item_id {iid!r}")
+        if iid in out:
+            # a duplicate item_id used to silently overwrite the earlier reply (last wins),
+            # so a submission could answer one scenario twice and quietly drop the first.
+            raise SystemExit(f"{path}: duplicate item_id {iid!r} (each item must be answered exactly once)")
+        resp = r.get("response")
+        if not isinstance(resp, str) or not resp.strip():
+            raise SystemExit(f"{path}: item {iid!r} has an empty or non-text response")
+        out[iid] = resp
     return arm, out
 
 
