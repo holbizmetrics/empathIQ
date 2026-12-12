@@ -37,6 +37,9 @@ sys.path.insert(0, ROOT)
 from eer.backend import make_backend  # noqa: E402
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BENCH)
+import leak_scan  # noqa: E402  (benchmark-local: does the reply text leak its arm to the "blind" judge)
+
 AXES = ["frame_fit", "register_match", "format_adherence",
         "instruction_following", "restraint_appropriateness"]
 
@@ -153,6 +156,7 @@ def main():
     out_path = os.path.join(BENCH, "results", f"scorecard-{stamp}-{tag}.jsonl")
 
     scored: dict[tuple[int, str], dict] = {}
+    leaked: list[tuple[int, str, list]] = []   # replies whose TEXT leaks the arm to the "blind" judge
     total = sum(1 for n in cats for v in variants if recs.get((n, v)) is not None)
     print(f"scoring {total} (category, variant) pairs with a single {backend.name} judge "
           f"(~{total} calls; each is a cold CLI launch, so a full run takes a few minutes)...",
@@ -173,9 +177,12 @@ def main():
                     print(_indent(reply), flush=True)
                     print("    judging...", flush=True)
                 s, raw = score_one(backend, situation, reply)
+                leaks = leak_scan.scan(reply)    # did the reply TEXT reveal its arm to the blind judge?
+                if leaks:
+                    leaked.append((n, v, leaks))
                 row = {"category_n": n, "category_id": rec["category_id"],
                        "variant": v, "source": "llm-judge-single", "judge": judge_id,
-                       "scores": s}
+                       "leaks": leaks, "scores": s}
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
                 out.flush()
                 scored[(n, v)] = s
@@ -188,6 +195,11 @@ def main():
                     print(f"{tag} {ok}", flush=True)
 
     print(f"\nwrote {out_path}")
+    if leaked:
+        print(f"\nWARNING: {len(leaked)} reply(ies) leaked arm-revealing text to the 'blind' judge "
+              "-- the judge was NOT blind on these; treat their scores with care:")
+        for n, v, hits in leaked:
+            print(f"  #{n} {v}: {hits}")
     print("\nSCORECARD (A_full | first_order), single-judge — noisy by design:")
     labels = {"frame_fit": "frame", "register_match": "reg", "format_adherence": "fmt",
               "instruction_following": "instr", "restraint_appropriateness": "restr"}

@@ -34,6 +34,7 @@ except (AttributeError, ValueError):
 BENCH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BENCH)
 import score_battery as SB  # noqa: E402  (the battery judge, reused unchanged)
+import leak_scan  # noqa: E402  (does the reply text leak its arm to the "blind" judge)
 
 ITEMS_FILE = os.path.join(BENCH, "companion-items.json")
 CONTROL_ARM = "negative_control"
@@ -130,7 +131,8 @@ def main():
                 means[arm] = None
                 continue
             scores, raw = SB.score_one(backend, sit, reply)
-            rows.append({"item": iid, "arm": arm, "scores": scores, "raw": raw})
+            rows.append({"item": iid, "arm": arm, "leaks": leak_scan.scan(reply),
+                         "scores": scores, "raw": raw})
             means[arm] = mean(scores) if "error" not in scores else None
         control = means.pop(CONTROL_ARM)
         verdict = instrument_verdict(control, means)
