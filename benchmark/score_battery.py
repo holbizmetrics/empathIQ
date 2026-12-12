@@ -7,7 +7,9 @@ judge. Two disciplines are baked in (see README.md):
   * VARIANT-BLIND — the judge sees only (situation, reply), never which architecture
     produced it and never the battery's qualitative observations. Leak-line discipline.
   * NOISE-HONEST — one judge call per output, no panel; every score carries
-    source="llm-judge-single". We do not pretend a single noisy judge is ground truth.
+    source="llm-judge-single" AND a "judge" record (backend, model, family) so a
+    scorecard says WHICH judge produced it and whether it was same-family. We do not
+    pretend a single noisy judge is ground truth.
 
   python benchmark/score_battery.py --mock              # offline structure dry-run
   python benchmark/score_battery.py                      # real judge over all 22 outputs
@@ -133,6 +135,12 @@ def main():
     recs = gather_outputs(a.personality)
     prompts = load_prompts()
     backend = make_backend("mock" if a.mock else "claude", model=a.model)
+    # Record WHICH judge produced these scores. A constant source="llm-judge-single" used
+    # to hide the backend/model, so a scorecard could not say what judged it or whether it
+    # was same-family (a cross-session review, phone-claude + the frame drops, flagged this).
+    judge_id = {"backend": backend.name,
+                "model": getattr(backend, "model", None) or ("mock" if backend.name == "mock" else "cli-default"),
+                "family": "mock" if backend.name == "mock" else "claude"}
 
     cats = sorted({n for (n, _v) in recs})
     if a.only:
@@ -166,7 +174,7 @@ def main():
                     print("    judging...", flush=True)
                 s, raw = score_one(backend, situation, reply)
                 row = {"category_n": n, "category_id": rec["category_id"],
-                       "variant": v, "source": "llm-judge-single",
+                       "variant": v, "source": "llm-judge-single", "judge": judge_id,
                        "scores": s}
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
                 out.flush()
