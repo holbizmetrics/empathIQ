@@ -54,4 +54,12 @@ if dirty:
 
 passed = sum(ok for _, ok in checks)
 print(f"RECORD: leak-scan checks={len(checks)} passed={passed} failed={len(checks) - passed}")
-sys.exit(0 if passed == len(checks) else 1)
+
+
+def test_all_checks_pass():
+    """pytest entry point. The checks above run on import; exiting there used to abort the whole suite."""
+    assert checks and not [name for name, ok in checks if not ok]
+
+
+if __name__ == "__main__":
+    sys.exit(0 if passed == len(checks) else 1)

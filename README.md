@@ -14,7 +14,7 @@ New to the words — *benchmark, architecture, ablation, judge, noise band*? Eac
 plain-English explainer at the bottom. **Jump down to learn ↓, back up to do ↑** — start with
 [Build or measure?](#learn-build-or-measure)
 
-> **Status: v0.1.0 — the instrument is released; the result is not.** A reproducible, self-skeptical EQ-architecture benchmark you can run today. The headline cross-family blind-judge run is the next milestone, deferred by design — see [Known limitations](#known-limitations-v01--the-instrument-not-the-result). MIT-licensed.
+> **Status: v0.2.0 — the instrument is released; the result is not.** A reproducible, self-skeptical EQ-architecture benchmark you can run today. The headline cross-family blind-judge run is the next milestone, deferred by design — see [Known limitations](#known-limitations-v01--the-instrument-not-the-result). MIT-licensed.
 
 ---
 

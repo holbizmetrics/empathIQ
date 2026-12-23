@@ -3,6 +3,39 @@
 All notable changes to empathIQ are documented here. Versions are git tags;
 format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.2.0] — 2026-12-23
+
+Companion mode, stricter blinding and an easier first run. **Still an instrument, not a result:** the
+cross-family blind-judge run is prepared and pre-registered, but it has not been run.
+
+### Added
+- **Companion mode**: 14 first-person items, each with a reference reply and two bad replies (one blatant,
+  one subtle), scored on the C1–C10 rubric plus a per-item key (`score_companion_rubric.py`) or on the five
+  competence axes (`score_companion.py`).
+- **Empathy-blind check** (`stupid_judges.py`): shows which items a rule like "prefer the longer reply" can pass.
+- **Leak scan** (`leak_scan.py`): flags replies that reveal which system wrote them, in all three single-judge
+  scorers. Submissions can list the names their system uses for itself.
+- **Length comparison** in `score_cross_family.py`: how often the winner is simply the longer reply.
+- **Pre-registration** of the cross-family run (`runs/PREREG-2026-12-23-cross-family-run.md`).
+- HTML scorecard report (`report_html.py`), four more personalities, comparisons across personalities.
+- A `variants` command, and a guided walkthrough offered when the CLI starts without a command.
+- A release pipeline: pushing a version tag runs the tests, then publishes the release.
+
+### Fixed
+- **Blinding:** the packet builder used a public default seed, so anyone could rebuild the A/B mapping. Each
+  build now draws a secret seed. The packet of 20 December is superseded.
+- The noise band discarded every judge read and always reported "insufficient".
+- Submissions with a duplicate, missing or empty answer are refused instead of being silently accepted.
+- Battery scorecards record which judge produced each score.
+- The test pipeline had been failing since 9 December: two test files ended the run while being loaded.
+
+### Known limitations
+- No cross-family result yet, and the judge has not been compared with human ratings.
+- In 12 of the 14 companion items the reference reply is longer than both bad replies, so length alone passes
+  the check there.
+- There are few multi-turn items, and none that test for warm but manipulative replies.
+- The limits listed under 0.1.0 still apply.
+
 ## [0.1.0] — 2026-06-29
 
 First tagged release. **This releases the validated measuring instrument, not a result** — the
