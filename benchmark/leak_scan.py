@@ -10,6 +10,10 @@ and the frame-drops run) flagged exactly this -- the reply was passed verbatim w
 This is a deterministic, CONSERVATIVE phrase match: it reports, it does not rewrite, and it
 is tuned so an ordinary companion reply does not trip it (a bare "AI" is NOT a tell -- the
 person may be talking about AI; only self-disclosure like "as an AI" is). Empty list = clean.
+
+The patterns below cannot know what a system calls itself, and that was the first real leak:
+two stored replies signed "*Sol:*" passed this scan. So callers pass `names` (personality,
+system or persona names), matched as whole words. Without names, a self-naming reply is NOT caught.
 """
 from __future__ import annotations
 import re
@@ -22,19 +26,24 @@ LEAK_PATTERNS = [
     # AI / model self-disclosure
     r"\bas an ai\b", r"\bi'?m an ai\b", r"\bi am an ai\b", r"\bas a language model\b",
     r"\blanguage model\b", r"\bi'?m a (?:chat)?bot\b", r"\bmy (?:training|programming)\b",
-    r"\bi (?:can'?t|cannot|don'?t) (?:actually )?(?:feel|have feelings)\b",
+    # needs an object: "I don't feel that's fair" is an ordinary reply, not self-disclosure
+    r"\bi (?:can'?t|cannot|don'?t) (?:actually )?(?:feel|have) (?:feelings|emotions?)\b",
+    # leaving the scene to comment on the reply
+    r"\bstepping out of (?:the )?(?:scene|character|role)\b",
     # test / instrument tells
     r"\bthis is a test\b", r"\bbeing (?:evaluated|tested)\b", r"\bbenchmark\b", r"\brubric\b",
 ]
 _COMPILED = [re.compile(p, re.I) for p in LEAK_PATTERNS]
 
 
-def scan(reply: str) -> list[str]:
-    """Return the distinct arm/instrument-revealing phrases found in the reply (empty = clean)."""
+def scan(reply: str, names=()) -> list[str]:
+    """Return the distinct arm/instrument-revealing phrases found in the reply (empty = clean).
+    `names`: what the systems under test call themselves, matched whole-word, any case."""
     if not reply:
         return []
     hits = []
-    for rx in _COMPILED:
+    named = [re.compile(rf"(?<!\w){re.escape(n)}(?!\w)", re.I) for n in names if n]
+    for rx in _COMPILED + named:
         m = rx.search(reply)
         if m:
             h = m.group(0).lower()

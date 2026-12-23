@@ -14,7 +14,6 @@ external *run* is operator-couriered; the harness is everything around it.
 
   python benchmark/make_cross_family_packet.py                       # on=A_full vs baseline=D_first_order_only
   python benchmark/make_cross_family_packet.py --on A_full --baseline B_no_EMPA
-  python benchmark/make_cross_family_packet.py --seed 20260628
 
 Writes (into benchmark/results/, which is gitignored — the KEY must never be committed
 or pasted):
@@ -22,8 +21,10 @@ or pasted):
   cross-family-KEY-<stamp>.json     <- PRIVATE de-blinding (category -> {A,B} -> variant).
 
 Blinding: per category the two replies show as Reply A / Reply B with the A/B<->arm
-assignment randomized under a FIXED, recorded SEED, so the blind run is reproducible and
-auditable per the lab's pre-registration discipline.
+assignment randomized under a SECRET random seed recorded only in the KEY, so the blind run is
+auditable afterwards. The seed must stay secret until scores are locked: this code is public, so
+anyone who knows the seed can rebuild the whole mapping (the old fixed default, 20260628, gave the
+key away). To commit to the mapping in public without revealing it, publish the KEY file's SHA-256.
 
 Scale: the 5 competence axes + a holistic `overall` (same scale as score_battery, so a
 cross-family run is directly comparable to the same-family panel). The rubric C1-C10
@@ -38,6 +39,7 @@ import json
 import os
 import random
 import re
+import secrets
 import sys
 
 try:  # Windows cp1252 stdout crashes on em-dashes/smart quotes in long packets
@@ -178,7 +180,8 @@ def build_packet(cats: dict, on: str, baseline: str, seed: int) -> tuple[str, di
             slot = {"A": (on, block[on]), "B": (baseline, block[baseline])}
         else:
             slot = {"A": (baseline, block[baseline]), "B": (on, block[on])}
-        key["categories"][str(n)] = {"category_id": cat_id, "A": slot["A"][0], "B": slot["B"][0]}
+        key["categories"][str(n)] = {"category_id": cat_id, "A": slot["A"][0], "B": slot["B"][0],
+                                     "chars": {s: len(slot[s][1].strip()) for s in "AB"}}
         L.append(f"## Category {n} — {label}\n")
         L.append("**Situation:**\n")
         L.append(situation.strip() + "\n")
@@ -198,7 +201,9 @@ def main(argv=None) -> int:
     ap.add_argument("--baseline", default="D_first_order_only",
                     help="the baseline/ablated arm (default D_first_order_only); "
                          "'<personality>:<variant>' also allowed")
-    ap.add_argument("--seed", type=int, default=20260628, help="blinding seed (recorded in the key)")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="blinding seed (default: a fresh secret one, recorded only in the key). "
+                         "Do not reuse or publish a seed before the scores are locked")
     ap.add_argument("--personality", default=None,
                     help="restrict to one personality's runs (REQUIRED when stored batteries "
                          "mix personalities — otherwise same-named variants would silently alias)")
@@ -232,7 +237,8 @@ def main(argv=None) -> int:
             print(f"  category {n}, arm {arm}: contains {term!r}", file=sys.stderr)
         print("Regenerate the leaking output(s), or exclude them, before packeting.", file=sys.stderr)
         return 1
-    md, key, skipped = build_packet(cats, a.on, a.baseline, a.seed)
+    seed = secrets.randbits(128) if a.seed is None else a.seed
+    md, key, skipped = build_packet(cats, a.on, a.baseline, seed)
     scored = len(key["categories"])
     if scored == 0:
         print(f"no category has BOTH arms ({a.on} AND {a.baseline}) in the stored real battery "
@@ -256,7 +262,7 @@ def main(argv=None) -> int:
         json.dump(key, f, indent=2)
 
     print(f"wrote {packet_path}")
-    print(f"      {scored} categories, blind ({a.on} vs {a.baseline}), seed={a.seed}")
+    print(f"      {scored} categories, blind ({a.on} vs {a.baseline}), seed recorded only in the key")
     if skipped:
         print(f"      SKIPPED {len(skipped)} categories missing one arm: {skipped}")
     print(f"wrote {key_path}")

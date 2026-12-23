@@ -105,6 +105,31 @@ def aggregate(key: dict, judges: list[list]) -> dict:
     }
 
 
+def length_only(key: dict, judges: list[list]) -> dict | None:
+    """The empathy-blind comparator: what a judge that simply prefers the LONGER reply would pick,
+    and how often each real judge's winner is just the longer reply. None for keys without lengths."""
+    lengths = {n: k["chars"] for n, k in key["categories"].items()
+               if k.get("chars") and k["chars"]["A"] != k["chars"]["B"]}
+    if not lengths:
+        return None
+    longer = {n: max("AB", key=lambda s: c[s]) for n, c in lengths.items()}
+    agree = []
+    for rows in judges:
+        same = total = 0
+        for r in rows:
+            n = str(r["category"])
+            try:
+                d = float(r["A"]["overall"]) - float(r["B"]["overall"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if n in longer and d:
+                total += 1
+                same += ("A" if d > 0 else "B") == longer[n]
+        agree.append((same, total))
+    return {"n": len(longer), "longer_is_on": sum(key["categories"][n][s] == key["on"] for n, s in longer.items()),
+            "judge_picks_longer": agree}
+
+
 def _verdict_lines(v: dict) -> list[str]:
     on, base = v["on"], v["baseline"]
     out = [f"cross-family judge result — on={on} vs baseline={base} (seed {v['seed']}, "
@@ -124,6 +149,13 @@ def _verdict_lines(v: dict) -> list[str]:
             out.append(f"  -> {base} matches or beats architecture-ON cross-family (delta<=0). "
                        "The same-family 'ablation survives' result holds across families — "
                        "a real model-level finding, not a self-preference artifact.")
+    lo = v.get("length_only")
+    if lo is None:
+        out.append("LENGTH-ONLY  n/a (this key carries no reply lengths)")
+    else:
+        out.append(f"LENGTH-ONLY  the longer reply is {on} in {lo['longer_is_on']}/{lo['n']} categories; "
+                   "winner is simply the longer reply: "
+                   + ", ".join(f"judge {i} {s}/{t}" for i, (s, t) in enumerate(lo["judge_picks_longer"])))
     if v["inter_rater"] is not None:
         ir = v["inter_rater"]
         out.append(f"INTER-RATER  judges agree on the winner in {ir['winner_agreement']} of "
@@ -155,6 +187,7 @@ def main(argv=None) -> int:
     key = json.load(open(a.key, encoding="utf-8"))
     judges = [_rows(json.load(open(f, encoding="utf-8"))) for f in a.scores]
     v = aggregate(key, judges)
+    v["length_only"] = length_only(key, judges)
     if a.json:
         print(json.dumps(v, indent=2))
     else:

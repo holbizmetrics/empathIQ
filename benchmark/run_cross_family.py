@@ -33,7 +33,8 @@ def main(argv=None) -> int:
     ap.add_argument("--on", default="A_full")
     ap.add_argument("--baseline", default="D_first_order_only")
     ap.add_argument("--personality", default="sol")
-    ap.add_argument("--seed", type=int, default=20260628)
+    ap.add_argument("--seed", type=int, default=None,
+                    help="blinding seed (default: a fresh secret one, recorded only in the key)")
     ap.add_argument("--only", default=None, help="restrict to one category id (a smaller real smoke)")
     ap.add_argument("--mock", action="store_true", help="instant fake-text dry-run (proves wiring)")
     ap.add_argument("--api", action="store_true", help="fast direct-API backend (needs ANTHROPIC_API_KEY)")
@@ -65,7 +66,9 @@ def main(argv=None) -> int:
         return r.returncode
 
     pack = [PY, os.path.join(BENCH, "make_cross_family_packet.py"),
-            "--on", a.on, "--baseline", a.baseline, "--seed", str(a.seed)]
+            "--on", a.on, "--baseline", a.baseline]
+    if a.seed is not None:
+        pack += ["--seed", str(a.seed)]
     if a.mock:
         pack += ["--glob", "*-mock.jsonl"]
     print(f"\n[2/2] building the blind cross-family packet ...\n", flush=True)

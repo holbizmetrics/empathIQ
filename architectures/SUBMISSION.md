@@ -60,6 +60,7 @@ One responses file per arm, keyed to item ID:
 ```json
 {
   "system": "my-system v1",
+  "names": ["Ada"],                 // optional: what your system calls itself (checked for blinding leaks)
   "arm": "on",                      // "on" | "baseline"
   "substrate": "claude-opus-4-6",
   "architecture_fixed": true,

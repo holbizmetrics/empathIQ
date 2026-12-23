@@ -48,3 +48,9 @@ baseline-wins/N ablation-survival count.
 `cross-family-packet-20261220T021141.md`
 SHA-256 `8b81cccc22b1f356fef542162bf4a73edd2ac66cdf44b0a9cc4effae1d0c2ed6`
 (local, gitignored, operator-couriered to the judge — not committed, as it carries the item texts.)
+
+## Addendum, 2026-12-23: superseded, do not use this packet
+
+The blinding seed was the public default in the packet tool, so the A/B mapping could be rebuilt by anyone. The statement
+above that the map lives only in the private key was wrong. Replaced by
+[`../runs/PREREG-2026-12-23-cross-family-run.md`](../runs/PREREG-2026-12-23-cross-family-run.md).

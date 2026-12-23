@@ -156,6 +156,7 @@ def main():
     out_path = os.path.join(BENCH, "results", f"scorecard-{stamp}-{tag}.jsonl")
 
     scored: dict[tuple[int, str], dict] = {}
+    leak_names = sorted({r.get("personality") for r in recs.values() if r.get("personality")})
     leaked: list[tuple[int, str, list]] = []   # replies whose TEXT leaks the arm to the "blind" judge
     total = sum(1 for n in cats for v in variants if recs.get((n, v)) is not None)
     print(f"scoring {total} (category, variant) pairs with a single {backend.name} judge "
@@ -176,10 +177,11 @@ def main():
                     print(f"\n{tag}\n    --- reply being judged ---")
                     print(_indent(reply), flush=True)
                     print("    judging...", flush=True)
-                s, raw = score_one(backend, situation, reply)
-                leaks = leak_scan.scan(reply)    # did the reply TEXT reveal its arm to the blind judge?
+                leaks = leak_scan.scan(reply, leak_names)    # does the reply TEXT reveal its arm?
                 if leaks:
                     leaked.append((n, v, leaks))
+                    print(f"{tag} LEAK {leaks}: this score is not blind", flush=True)
+                s, raw = score_one(backend, situation, reply)
                 row = {"category_n": n, "category_id": rec["category_id"],
                        "variant": v, "source": "llm-judge-single", "judge": judge_id,
                        "leaks": leaks, "scores": s}

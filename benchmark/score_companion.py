@@ -97,6 +97,23 @@ def load_arms(paths: list[str], items: dict) -> dict:
     return arms
 
 
+def submission_names(paths: list[str]) -> list[str]:
+    """What the submitted systems call themselves: "system" plus the optional "names" list."""
+    names = set()
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            sub = json.load(f)
+        names |= {n for n in [sub.get("system"), *sub.get("names", [])] if isinstance(n, str) and n.strip()}
+    return sorted(names)
+
+
+def report_leaks(leaks: dict, names: list[str]) -> None:
+    """Print which replies were not blind. States the names used: a persona nobody declared is not caught."""
+    print(f"  leak scan: {len(leaks)} reply(ies) reveal their arm (names searched: {', '.join(names) or 'NONE'})")
+    for (iid, arm), hits in leaks.items():
+        print(f"    {iid} {arm}: {hits} -- this score is not blind")
+
+
 def mean(scores: dict) -> float | None:
     vals = [v for k, v in scores.items() if k in SB.AXES]
     return sum(vals) / len(vals) if len(vals) == len(SB.AXES) else None
@@ -119,6 +136,10 @@ def main():
     items = load_items()
     arms = load_arms(a.submissions, items)
     backend = SB.make_backend("mock" if a.mock else "claude", model=a.model)
+    names = submission_names(a.submissions)
+    leaks = {(iid, arm): hits for iid in items for arm, resp in arms.items()
+             if (hits := leak_scan.scan(resp[iid], names))}
+    report_leaks(leaks, names)      # before judging, so a leak is seen before it costs a run
     rows, summary = [], {}
     for iid, item in items.items():
         sit = situation_of(item)
@@ -131,7 +152,7 @@ def main():
                 means[arm] = None
                 continue
             scores, raw = SB.score_one(backend, sit, reply)
-            rows.append({"item": iid, "arm": arm, "leaks": leak_scan.scan(reply),
+            rows.append({"item": iid, "arm": arm, "leaks": leaks.get((iid, arm), []),
                          "scores": scores, "raw": raw})
             means[arm] = mean(scores) if "error" not in scores else None
         control = means.pop(CONTROL_ARM)

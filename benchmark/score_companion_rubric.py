@@ -43,6 +43,7 @@ except (AttributeError, ValueError):
 BENCH = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(BENCH)
 sys.path.insert(0, BENCH)
+import leak_scan  # noqa: E402
 import score_companion as SC  # noqa: E402
 from score_battery import make_backend  # noqa: E402
 
@@ -160,6 +161,10 @@ def main():
     judge_label = "mock" if a.mock else (a.model or "claude-cli-default")
     family_note = "" if a.mock else "  [same-family: instrument-only]"
     groups = list(arms) + list(CONTROLS) + [REFERENCE]
+    names = SC.submission_names(a.submissions)
+    leaks = {(iid, arm): hits for iid in items for arm, resp in arms.items()
+             if (hits := leak_scan.scan(resp[iid], names))}
+    SC.report_leaks(leaks, names)
 
     jobs = []
     for iid, item in items.items():
@@ -230,6 +235,7 @@ def main():
                        f"companion-rubric-{dt.datetime.now():%Y%m%d-%H%M%S}{'-mock' if a.mock else ''}.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"submissions": a.submissions, "reads": a.reads, "judge": judge_label, "summary": summary,
+                   "leaks": {f"{iid}|{arm}": h for (iid, arm), h in leaks.items()},
                    "raw": {f"{k[0]}|{k[1]}": v for k, v in reads.items()}}, f, indent=1, ensure_ascii=False)
     print("  written:", out)
 

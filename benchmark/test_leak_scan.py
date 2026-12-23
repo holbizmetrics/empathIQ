@@ -33,6 +33,15 @@ check("bare 'AI' as the user's topic does not flag (negative case)",
 check("'driving test' (test as a noun) does not flag (negative case)",
       L.scan("Good luck on the driving test tomorrow!") == [])
 check("empty reply is clean, not an error", L.scan("") == [])
+check("'I don't feel that's fair' is an ordinary reply (negative case)",
+      L.scan("I don't feel that's fair to you.") == [])
+
+# NAMES: the first real leak was a reply signed with the persona's own name
+signed = "He's still worth something to her. *Sol:* What I'd keep is the order."
+check("a persona signature is caught when the name is given", L.scan(signed, ["Sol"]) == ["sol"])
+check("without the name it is missed (documents the limit)", L.scan(signed) == [])
+check("a name matches whole words only (negative case)", L.scan("Let's solve it; no console.", ["Sol"]) == [])
+check("stepping out of the scene is caught", L.scan("Me, stepping out of the scene: when she") != [])
 
 # REGRESSION: every shipped companion text must be clean (no false positives on the real items)
 items = json.load(open(os.path.join(BENCH, "companion-items.json"), encoding="utf-8"))["items"]

@@ -5,7 +5,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from make_cross_family_packet import build_packet, AXES  # noqa: E402
-from score_cross_family import aggregate                  # noqa: E402
+from score_cross_family import aggregate, length_only     # noqa: E402
+import make_cross_family_packet as packet_tool           # noqa: E402
 
 ON, BASE = "A_full", "D_first_order_only"
 CATS = {
@@ -78,6 +79,39 @@ def test_inter_rater_agreement():
     assert agree["inter_rater"]["winner_agreement"] == 1.0
     disagree = aggregate(key, [_judge(key, 0.9, 0.3), _judge(key, 0.3, 0.9)])  # opposite winners
     assert disagree["inter_rater"]["winner_agreement"] == 0.0
+
+
+def test_length_only_counts_longer_picks_both_ways():
+    cats = {n: {"__meta": ("c", "L", "S."), ON: "long " * 9, BASE: "short"} for n in (1, 2, 3)}
+    _, key, _ = build_packet(cats, ON, BASE, seed=5)
+    r = length_only(key, [_judge(key, 0.9, 0.3), _judge(key, 0.3, 0.9)])
+    assert r["longer_is_on"] == 3 and r["judge_picks_longer"] == [(3, 3), (0, 3)]
+
+
+def test_length_only_is_none_for_old_keys():
+    _, key, _ = build_packet(CATS, ON, BASE, seed=5)
+    for k in key["categories"].values():
+        del k["chars"]
+    assert length_only(key, [_judge(key, 0.9, 0.3)]) is None
+
+
+def test_default_seed_is_secret_and_fresh():
+    """Two default builds must differ, stay reproducible from their key, and never print the seed."""
+    import contextlib, glob, io, json, tempfile
+    seeds = []
+    for _ in range(2):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "x-real.jsonl"), "w", encoding="utf-8") as f:
+                for v in (ON, BASE):
+                    f.write(json.dumps({"category_n": 1, "personality": "P", "variant": v,
+                                        "final_expression": "text"}) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert packet_tool.main(["--results-dir", d]) == 0
+            key = json.load(open(glob.glob(os.path.join(d, "*KEY*.json"))[0], encoding="utf-8"))
+            assert str(key["seed"]) not in out.getvalue()
+            seeds.append(key["seed"])
+    assert seeds[0] != seeds[1] and 20260628 not in seeds
 
 
 if __name__ == "__main__":
