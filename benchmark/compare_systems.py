@@ -7,6 +7,9 @@ PREVIEW, NOT A HIGHSCORE. The judge has not been compared with human ratings, an
 of reads; every system is scored on every item. "Clear lead" means the 95% interval of the difference to the next
 row, over items, excludes zero.
 
+Several results for one system (collect.py --samples) are averaged per item. With a held-out item file (--items), the
+page shows scores only: no conversations, no replies, no reasons.
+
 Writes one self-contained HTML file (default: benchmark/results/, which is not committed).
 """
 from __future__ import annotations
@@ -34,6 +37,20 @@ WARNING = ("Preview, not a highscore. The judge has not been compared with human
            "very few items.")
 
 
+def merge(old: dict, new: dict) -> None:
+    """Average another sample of the same system into its entry, item by item."""
+    n = len(old["samples"])
+    for i in old["items"]:
+        old["items"][i] = (old["items"][i] * n + new["items"][i]) / (n + 1)
+        for c in old["scores"][i]:
+            old["scores"][i][c] = (old["scores"][i][c] * n + new["scores"][i][c]) / (n + 1)
+        old["reads"][i] = old["reads"][i] + new["reads"][i]
+        old["replies"][i] = f"{old['replies'][i]}\n\n--- another sample ---\n\n{new['replies'][i]}"
+    old["samples"] += new["samples"]
+    old["leaks"] += new["leaks"]
+    old["failed"] += new["failed"]
+
+
 def load_entries(paths: list[str]) -> tuple[list[dict], dict]:
     """One entry per system and arm. Refuses results that are not comparable or not complete."""
     entries, shared = [], None
@@ -49,17 +66,26 @@ def load_entries(paths: list[str]) -> tuple[list[dict], dict]:
             raise SystemExit(f"{p}: not comparable, differs in {', '.join(k for k in same if same[k] != shared[k])}")
         for arm, meta in r["systems"].items():
             name = meta["system"] + (" (baseline)" if arm == "baseline" else "")
-            if any(e["name"] == name for e in entries):
-                raise SystemExit(f"{p}: {name!r} appears twice")
+            sample = meta.get("sample", 1)
+            known = next((e for e in entries if e["name"] == name), None)
+            if known and sample in known["samples"]:
+                raise SystemExit(f"{p}: {name!r}, sample {sample}, appears twice")
+            if known and known["substrate"] != meta.get("substrate"):
+                raise SystemExit(f"{p}: {name!r} was scored before with another substrate")
             missing = [i for i, s in r["summary"].items() if s["scores"][arm] is None]
             if missing:
                 raise SystemExit(f"{p}: {name!r} has no complete score for {missing}; score it again")
             scores = {i: s["scores"][arm] for i, s in r["summary"].items()}
-            entries.append({"name": name, "substrate": meta.get("substrate"), "scores": scores,
+            entry = {"name": name, "substrate": meta.get("substrate"), "scores": scores, "samples": [sample],
+                     "failed": [i for i, s in scores.items() if SR.failed(s)],
                             "items": {i: SR.item_mean(s) for i, s in scores.items()},
-                            "replies": meta["replies"], "leaks": [k for k in r["leaks"] if k.endswith("|" + arm)],
+                            "replies": {i: SC.as_text(t) for i, t in meta["replies"].items()}, "leaks": [k for k in r["leaks"] if k.endswith("|" + arm)],
                             "note": family_note(shared["judge_identity"]["family"], [meta.get("substrate")]),
-                            "reads": {i: r["raw"][f"{i}|{arm}"] for i in scores}})
+                            "reads": {i: r["raw"][f"{i}|{arm}"] for i in scores}}
+            if known:
+                merge(known, entry)
+            else:
+                entries.append(entry)
     return entries, shared
 
 
@@ -93,7 +119,7 @@ def reasons(reads: list[dict], cat: str) -> list[str]:
 def category_names() -> dict:
     """{'C1': 'Emotional recognition', ...} from the rubric's own headings."""
     names = {c: re.sub(r"^C\d+\W+", "", text.splitlines()[0]).split("*(")[0].strip() for c, text in SR.load_rubric().items()}
-    return {**names, "KEY": "Fit to the moment"}
+    return {**names, "KEY": "Fit to the moment", "FAIL": "Failed outright (share of reads)"}
 
 
 def esc(x) -> str:
@@ -105,7 +131,7 @@ def opening(item: dict, limit: int = 80) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
 
 
-def render(entries: list[dict], shared: dict, items: dict) -> str:
+def render(entries: list[dict], shared: dict, items: dict, secret: bool = False) -> str:
     judge = shared["judge_identity"]
     counts = {c: len(entries[0]["profile"][c]) for c in CATS}
     names = category_names()
@@ -116,11 +142,15 @@ def render(entries: list[dict], shared: dict, items: dict) -> str:
                         for v in e["profile"].values())
         lead = {None: "", True: "clear lead", False: "no clear lead"}[e["lead"]]
         flag = f"<br><small>{len(e['leaks'])} of its replies were not blind</small>" if e["leaks"] else ""
+        if len(e["samples"]) > 1:
+            flag += f"<br><small>mean of {len(e['samples'])} samples</small>"
+        if e["failed"]:
+            flag += f"<br><small><b>failed outright {len(e['failed'])} time(s)</b></small>"
         rows.append(f'<tr><th scope="row">{esc(e["name"])}<br><small>{esc(e["substrate"])}{esc(e["note"])}</small>{flag}</th>'
                     f"<td><b>{e['score']:.2f}</b><br><small>{e['ci'][0]:.2f} to {e['ci'][1]:.2f}</small></td>"
                     f"<td>{lead}</td>{cells}</tr>")
         parts = []
-        for i, s in e["scores"].items():
+        for i, s in ({} if secret else e["scores"]).items():
             why = "".join(f"<li><b>{esc(names[c])}: {v:.1f}</b> {esc(' / '.join(reasons(e['reads'][i], c)) or 'no reason given')}</li>"
                           for c, v in s.items())
             parts.append(f"<details><summary><b>{e['items'][i]:.2f}</b> {esc(opening(items[i]))} <small>{esc(i)}</small></summary>"
@@ -146,7 +176,8 @@ details {{ margin: .4rem 0 }} summary {{ cursor: pointer }}
 items. "Compared with next" says whether the lead over the row below is clear. Judge: {esc(judge['model'])},
 {shared['reads']} read(s) per reply. Instrument {esc(shared['instrument'])}.</p>
 <div class="wrap"><table><tr><th>System</th><th>Score</th><th>Compared with next</th>{head}</tr>{''.join(rows)}</table></div>
-<h2>Why: every reply, with the judge's reasons</h2>{''.join(details)}
+{'<p>These conversations are held out, so their texts and the reasons are not shown.</p>' if secret else
+ "<h2>Why: every reply, with the judge's reasons</h2>" + ''.join(details)}
 </body></html>
 """
 
@@ -154,10 +185,11 @@ items. "Compared with next" says whether the lead over the row below is clear. J
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Compare scored systems (preview, not a highscore)")
     ap.add_argument("results", nargs="+", help="companion-rubric-*.json files")
+    ap.add_argument("--items", default=None, help="the item file the results were scored with, if not the public one")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
     entries, shared = load_entries(a.results)
-    if shared["instrument"] != SR.instrument_id():
+    if shared["instrument"] != SR.instrument_id(a.items):
         raise SystemExit("these results were scored with other items, rubric or scorer code than this checkout has")
     rank(entries)
     print(WARNING)
@@ -168,7 +200,7 @@ def main(argv=None) -> int:
         print(f"  {e['score']:.2f}  [{e['ci'][0]:.2f}, {e['ci'][1]:.2f}]  {e['name']}{lead}{e['note']}")
     out = a.out or os.path.join(BENCH, "results", f"comparison-{dt.datetime.now():%Y%m%d-%H%M%S}.html")
     with open(out, "w", encoding="utf-8") as f:
-        f.write(render(entries, shared, SC.load_items()))
+        f.write(render(entries, shared, SC.load_items(a.items), SC.is_secret(a.items)))
     print("written:", out)
     return 0
 

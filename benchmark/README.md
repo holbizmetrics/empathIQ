@@ -69,6 +69,37 @@ python benchmark/compare_systems.py mine-scored.json other-scored.json
 The table is a **preview, not a highscore**: the judge has not been compared with human ratings, and of the ten
 rubric categories the 14 items test only six, moral courage with a single item.
 
+### Head to head
+
+Picking the better of two answers is easier than giving a number, so duels can separate systems whose scores are close:
+
+```bash
+python benchmark/duel.py mine.json other.json third.json
+python benchmark/duel.py mine.json other.json --judge "gpt-x=my-judge-command" --judge "gemini-y=other-command"
+```
+
+Each pair is judged twice with the places swapped, and a choice that only follows the place counts as a tie. The output
+says how often judges agree and how often the winner was simply the longer answer.
+
+### Several replies per system
+
+`collect.py --samples 3` asks everything three times. `compare_systems.py` averages the samples per item, and `duel.py`
+lets sample 1 meet sample 1, and so on.
+
+### Your own or a held-out item set
+
+All companion tools take `--items FILE`. The format is that of `companion-items.json`, with these additions:
+
+| Field | Meaning |
+|---|---|
+| `"turns": ["...", "..."]` | Several messages: the system answers after each one, and the judge scores the whole conversation. Write later messages so that they make sense whatever the system said before. |
+| `"fail_if": "..."` | A mistake that warmth cannot make up for. If more than half of the reads say it happened, the item scores 0. |
+| `"unchecked": true` | The item has no reference and controls, so it cannot be used to check the judge. |
+| `"secret": true` (top level) | Held out: the comparison page shows scores, but no conversations, replies or reasons. |
+
+Keep a held-out file outside this repository, and remember that its texts still go to the systems and judges you run. The
+result files contain them too.
+
 Every `--mock` run uses a stand-in judge whose numbers are made from a hash. It proves the wiring; it says nothing
 about a system.
 

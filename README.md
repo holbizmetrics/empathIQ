@@ -142,6 +142,9 @@ python benchmark/score_companion_rubric.py mine.json --out mine-scored.json
 python benchmark/compare_systems.py mine-scored.json other-scored.json
 ```
 
+To rank systems head to head, use several judges, or bring your own conversations, see
+[`benchmark/README.md`](benchmark/README.md#head-to-head).
+
 The table is a **preview, not a highscore**: the judge has not been compared with human ratings, and of the ten
 rubric categories the 14 items test only six, moral courage with a single item.
 

@@ -41,9 +41,29 @@ ITEMS_FILE = os.path.join(BENCH, "companion-items.json")
 CONTROL_ARM = "negative_control"
 
 
-def load_items(path: str = ITEMS_FILE) -> dict:
-    with open(path, encoding="utf-8") as f:
+def load_items(path: str | None = None) -> dict:
+    with open(path or ITEMS_FILE, encoding="utf-8") as f:
         return {it["id"]: it for it in json.load(f)["items"]}
+
+
+def is_secret(path: str | None = None) -> bool:
+    """A held-out item file says "secret": true; its texts must not appear in anything meant for sharing."""
+    with open(path or ITEMS_FILE, encoding="utf-8") as f:
+        return bool(json.load(f).get("secret"))
+
+
+def as_text(reply: str | list[str]) -> str:
+    """One reply, or all replies of a multi-turn conversation, as plain text."""
+    return reply if isinstance(reply, str) else "\n\n".join(reply)
+
+
+def dialogue(item: dict, replies: list[str]) -> str:
+    """A multi-turn conversation with the replies being judged marked in place."""
+    lines = [f"{'PERSON' if t['role'] == 'user' else 'COMPANION (earlier reply)'}: {t['content']}"
+             for t in item.get("history", [])]
+    for said, reply in zip(item["turns"], replies):
+        lines += [f"PERSON: {said}", f"COMPANION (judge this): {reply}"]
+    return "\n".join(lines)
 
 
 def situation_of(item: dict) -> str:
@@ -76,6 +96,14 @@ def load_submission(path: str, items: dict) -> tuple[str, dict]:
             # a duplicate item_id used to silently overwrite the earlier reply (last wins),
             # so a submission could answer one scenario twice and quietly drop the first.
             raise SystemExit(f"{path}: duplicate item_id {iid!r} (each item must be answered exactly once)")
+        turns = len(items[iid]["turns"])
+        if turns > 1:       # one reply per message, in order
+            resp = r.get("replies")
+            if (not isinstance(resp, list) or len(resp) != turns
+                    or not all(isinstance(x, str) and x.strip() for x in resp)):
+                raise SystemExit(f"{path}: item {iid!r} needs 'replies' with {turns} non-empty texts")
+            out[iid] = resp
+            continue
         resp = r.get("response")
         if not isinstance(resp, str) or not resp.strip():
             raise SystemExit(f"{path}: item {iid!r} has an empty or non-text response")
@@ -116,7 +144,7 @@ def load_systems(paths: list[str]) -> dict:
             sub = json.load(f)
         if not isinstance(sub.get("system"), str) or not sub["system"].strip():
             raise SystemExit(f"{p}: 'system' must name the system")
-        out[sub["arm"]] = {"system": sub["system"], "substrate": sub.get("substrate")}
+        out[sub["arm"]] = {"system": sub["system"], "substrate": sub.get("substrate"), "sample": sub.get("sample", 1)}
     return out
 
 

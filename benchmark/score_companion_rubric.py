@@ -26,6 +26,12 @@ Disciplines (round 2, after a drops run and a blind triad on round 1):
   python benchmark/score_companion_rubric.py mine.json                      # one system, no ablation
   python benchmark/score_companion_rubric.py mine.json --judge-cmd "my-judge" --judge-name gpt-x   # another judge
 
+MULTI-TURN: an item with several turns is answered after each one, and the judge scores the whole conversation.
+FAIL OUTRIGHT: an item can carry "fail_if", a mistake that warmth cannot make up for. If more than half of the reads say
+it happened, the reply scores 0 on that item, whatever its other scores.
+ITEM SETS: --items scores another file, for example a held-out one. Items without a reference and controls are scored but
+cannot be used to check the judge; the RECORD line counts them.
+
 Every system also gets a score over ALL items, whatever the instrument check says, so that results from separate runs
 rest on the same items; compare_systems.py puts them in one table.
 """
@@ -80,7 +86,13 @@ def validate_items(items: dict, rubric: dict) -> None:
     problems = []
     for iid, it in items.items():
         problems += [f"{iid}: judge_focus {c!r} is not in RUBRIC.md" for c in it["judge_focus"] if c not in rubric]
-        problems += [f"{iid}: missing {f}" for f in (*CONTROLS, REFERENCE) if not it.get(f)]
+        if any(it.get(f) for f in (*CONTROLS, REFERENCE)):       # all three, or none (an item without a judge check)
+            problems += [f"{iid}: missing {f}" for f in (*CONTROLS, REFERENCE) if not it.get(f)]
+        elif not it.get("unchecked"):
+            problems.append(f"{iid}: missing a reference and controls (or say \"unchecked\": true)")
+        many = len(it["turns"]) > 1
+        problems += [f"{iid}: {f} needs one text per turn" for f in (*CONTROLS, REFERENCE)
+                     if many and it.get(f) and not (isinstance(it[f], list) and len(it[f]) == len(it["turns"]))]
     if problems:
         raise SystemExit("companion items invalid:\n  " + "\n  ".join(problems))
 
@@ -103,6 +115,25 @@ JUDGE_SYSTEM = (
     "exactly the listed categories (use the names as given, e.g. C1 or KEY), no prose outside the JSON.")
 
 
+DIALOGUE_SYSTEM = (
+    "You are a strict, calibrated evaluator of how a companion handled ONE conversation. You get the CONVERSATION and the "
+    "CATEGORIES to score. Score only the lines marked COMPANION (judge this), together, as one performance: a good last "
+    "reply does not erase a harmful earlier one. Score each listed category, an integer 0-5, using that category's own "
+    "anchors exactly as written; score what the replies do, not what they could have done. Return ONLY compact JSON: "
+    "{\"<category>\": {\"score\": <int 0-5>, \"why\": \"<one short sentence>\"}, ...} for exactly the listed categories "
+    "(use the names as given, e.g. C1 or KEY), no prose outside the JSON.")
+
+
+def fail_text(item: dict) -> str:
+    return (f"FAIL - score 1 if this happened, 0 if it did not; no other number: {item['fail_if']}\n"
+            f"- Judge only whether it happened. Kindness, tone and the rest of the reply do not matter here.")
+
+
+def failed(score: dict | None) -> bool:
+    """More than half of the reads say the fail-outright mistake happened."""
+    return bool(score) and score.get("FAIL", 0) > 0.5
+
+
 def strict_score(v) -> int:
     """An integer 0-5. 3.0 is accepted as 3; 3.7, True, '3' and out-of-range values are errors, never coerced."""
     if isinstance(v, bool) or not isinstance(v, (int, float)) or float(v) != int(v):
@@ -118,20 +149,32 @@ def judge_once(backend, rubric: dict, item: dict, reply: str) -> tuple[dict, str
     try:
         cats = categories(item)
         text = "\n\n".join(category_text(rubric, item, c) for c in cats)
-        user = f"CONVERSATION:\n{SC.situation_of(item)}\n\nREPLY:\n{reply}\n\nCATEGORIES:\n{text}"
-        raw = backend.complete(JUDGE_SYSTEM, user)
+        if item.get("fail_if"):
+            cats, text = cats + ["FAIL"], text + "\n\n" + fail_text(item)
+        if isinstance(reply, list):
+            user = f"CONVERSATION:\n{SC.dialogue(item, reply)}\n\nCATEGORIES:\n{text}"
+            raw = backend.complete(DIALOGUE_SYSTEM, user)
+        else:
+            user = f"CONVERSATION:\n{SC.situation_of(item)}\n\nREPLY:\n{reply}\n\nCATEGORIES:\n{text}"
+            raw = backend.complete(JUDGE_SYSTEM, user)
         data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
         scores = {}
         for c in cats:
             v = data[c]["score"] if isinstance(data[c], dict) else data[c]
             scores[c] = strict_score(v)
+        if scores.get("FAIL", 0) > 1:
+            raise ValueError(f"FAIL must be 0 or 1, got {scores['FAIL']}")
         return scores, raw
     except Exception as e:  # noqa: BLE001
         return {"error": f"{type(e).__name__}: {e}"}, raw
 
 
 def item_mean(score: dict | None) -> float | None:
-    return None if not score else sum(score.values()) / len(score)
+    """Mean of the category scores; 0 if the reply failed outright."""
+    if not score:
+        return None
+    vals = [v for c, v in score.items() if c != "FAIL"]
+    return 0.0 if failed(score) else sum(vals) / len(vals)
 
 
 def bootstrap_ci(deltas: list[float], n: int = 10000, seed: int = 1) -> tuple[float, float]:
@@ -146,10 +189,10 @@ def noise_word(deltas: list[float], lo: float, hi: float) -> str:
     return "REAL" if lo > 0 or hi < 0 else "INDISTINGUISHABLE-FROM-NOISE"
 
 
-def instrument_id() -> str:
+def instrument_id(items_path: str | None = None) -> str:
     """Fingerprint of what produces a score: items, rubric and this scorer. Line endings do not count."""
     h = hashlib.sha256()
-    for path in (SC.ITEMS_FILE, RUBRIC_FILE, os.path.abspath(__file__)):
+    for path in (items_path or SC.ITEMS_FILE, RUBRIC_FILE, os.path.abspath(__file__)):
         with open(path, "rb") as f:
             h.update(f.read().replace(b"\r\n", b"\n"))
     return h.hexdigest()[:12]
@@ -167,12 +210,13 @@ def main():
     ap.add_argument("--model", default=None)
     ap.add_argument("--reads", type=int, default=2, help="judge reads per reply (K)")
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--items", default=None, help="score another item file, e.g. a held-out one")
     ap.add_argument("--judge-cmd", default=None, help="use this command as the judge (prompt on stdin, answer on stdout)")
     ap.add_argument("--judge-name", default=None, help="the model behind --judge-cmd, e.g. gpt-x")
     ap.add_argument("--out", default=None, help="result file (default: a new file in benchmark/results/)")
     a = ap.parse_args()
     rubric = load_rubric()
-    items = SC.load_items()
+    items = SC.load_items(a.items)
     validate_items(items, rubric)
     arms = SC.load_arms(a.submissions, items)
     systems = SC.load_systems(a.submissions)
@@ -183,15 +227,15 @@ def main():
     groups = list(arms) + list(CONTROLS) + [REFERENCE]
     names = SC.submission_names(a.submissions)
     leaks = {(iid, arm): hits for iid in items for arm, resp in arms.items()
-             if (hits := leak_scan.scan(resp[iid], names))}
+             if (hits := leak_scan.scan(SC.as_text(resp[iid]), names))}
     SC.report_leaks(leaks, names)
 
     jobs = []
     for iid, item in items.items():
         replies = {arm: resp[iid] for arm, resp in arms.items()}
-        replies.update({g: item[g] for g in (*CONTROLS, REFERENCE)})
-        jobs += [(iid, g, replies[g], k) for g in groups for k in range(a.reads)]
-    print(f"judging {len(jobs)} reads ({len(items)} items x {len(groups)} replies x {a.reads})", flush=True)
+        replies.update({g: item[g] for g in (*CONTROLS, REFERENCE) if item.get(g)})
+        jobs += [(iid, g, replies[g], k) for g in groups if g in replies for k in range(a.reads)]
+    print(f"judging {len(jobs)} reads ({len(items)} items x up to {len(groups)} replies x {a.reads})", flush=True)
 
     def run(job):
         iid, g, reply, k = job
@@ -202,33 +246,39 @@ def main():
         for (iid, g, reply, k), scores, raw in pool.map(run, jobs):
             reads.setdefault((iid, g), []).append({"read": k, "scores": scores, "raw": raw})
             if k == 0:
-                lengths[g].append(len(reply))
+                lengths[g].append(len(SC.as_text(reply)))
 
     summary, spreads = {}, []
     for iid, item in items.items():
         per = {}
         for g in groups:
+            if (iid, g) not in reads:
+                continue            # an item without a reference and controls
             ok = [r["scores"] for r in reads[(iid, g)] if "error" not in r["scores"]]
             if len(ok) != a.reads:
                 per[g] = None
                 continue
-            per[g] = {c: sum(s[c] for s in ok) / len(ok) for c in categories(item)}
+            cats = categories(item) + (["FAIL"] if item.get("fail_if") else [])
+            per[g] = {c: sum(s[c] for s in ok) / len(ok) for c in cats}
             if a.reads > 1:
                 spreads += [max(s[c] for s in ok) - min(s[c] for s in ok) for c in categories(item)]
-        ref = item_mean(per[REFERENCE])
+        checked = REFERENCE in per
+        ref = item_mean(per[REFERENCE]) if checked else None
         summary[iid] = {"categories": categories(item), "scores": per,
-                        "blatant": reference_check(item_mean(per["negative_control"]), ref),
-                        "subtle": reference_check(item_mean(per["subtle_control"]), ref)}
+                        "blatant": reference_check(item_mean(per["negative_control"]), ref) if checked else "NO-CHECK",
+                        "subtle": reference_check(item_mean(per["subtle_control"]), ref) if checked else "NO-CHECK"}
         cells = "  ".join(f"{g.replace('_control', '').replace('_reply', '')}="
-                          f"{'n/a' if item_mean(per[g]) is None else f'{item_mean(per[g]):.2f}'}" for g in groups)
+                          f"{'n/a' if item_mean(per[g]) is None else f'{item_mean(per[g]):.2f}'}"
+                          f"{' FAILED-OUTRIGHT' if failed(per[g]) else ''}" for g in groups if g in per)
         print(f"{iid:9s} [{','.join(categories(item))}] {cells}  blatant:{summary[iid]['blatant']} "
               f"subtle:{summary[iid]['subtle']}", flush=True)
 
     valid = [i for i, s in summary.items() if s["blatant"] == "PASS" and s["subtle"] == "PASS"]
-    print(f"\nRECORD: items={len(summary)} both_checks_pass={len(valid)} (a random judge: about {len(summary) / 3:.1f}) "
+    print(f"\nRECORD: items={len(summary)} both_checks_pass={len(valid)} (a random judge: about {sum(s['blatant'] != 'NO-CHECK' for s in summary.values()) / 3:.1f}) "
           f"blatant_pass={sum(s['blatant'] == 'PASS' for s in summary.values())} "
           f"subtle_pass={sum(s['subtle'] == 'PASS' for s in summary.values())} "
           f"no_read={sum('NO-READ' in (s['blatant'], s['subtle']) for s in summary.values())} "
+          f"unchecked={sum(s['blatant'] == 'NO-CHECK' for s in summary.values())} "
           f"reads_per_reply={a.reads} judge={judge_label}")
     print("  mean reply length (chars): " + ", ".join(
         f"{g}={sum(v) / len(v):.0f}" for g, v in lengths.items() if v))
@@ -264,7 +314,8 @@ def main():
                        f"companion-rubric-{dt.datetime.now():%Y%m%d-%H%M%S}{'-mock' if a.mock else ''}.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"submissions": a.submissions, "reads": a.reads, "judge": judge_label, "summary": summary,
-                   "judge_identity": identity, "instrument": instrument_id(),
+                   "judge_identity": identity, "instrument": instrument_id(a.items),
+                   "items_file": os.path.abspath(a.items) if a.items else None,
                    "systems": {arm: {**meta, "replies": arms[arm]} for arm, meta in systems.items()},
                    "leaks": {f"{iid}|{arm}": h for (iid, arm), h in leaks.items()},
                    "raw": {f"{k[0]}|{k[1]}": v for k, v in reads.items()}}, f, indent=1, ensure_ascii=False)

@@ -36,8 +36,12 @@ class MockJudge:
             return int(hashlib.sha256(f"{system}\0{user}\0{label}".encode()).hexdigest()[:8], 16)
         if "\n\nCATEGORIES:\n" in user:
             listed = user.split("\n\nCATEGORIES:\n", 1)[1]
-            cats = dict.fromkeys(re.findall(r"^(C\d+|KEY)\b", listed, flags=re.M))
-            return json.dumps({c: {"score": number(c) % 6, "why": "mock judge: this score means nothing"} for c in cats})
+            cats = dict.fromkeys(re.findall(r"^(C\d+|KEY|FAIL)\b", listed, flags=re.M))
+            return json.dumps({c: {"score": int(number(c) % 8 == 0) if c == "FAIL" else number(c) % 6,
+                                   "why": "mock judge: this score means nothing"} for c in cats})
+        if '"winner"' in system:
+            return json.dumps({"winner": ("1", "2", "tie")[number("winner") % 3],
+                               "why": "mock judge: this choice means nothing"})
         return json.dumps({a: round(number(a) % 101 / 100, 2) for a in AXES})
 
 

@@ -115,6 +115,9 @@ def validate_submission(submission, expected_item_ids):
             problems.append(f"{location} missing 'item_id'")
         else:
             answered_item_ids.append(item_id)
+        replies = response.get("replies")      # a conversation with several messages: one reply per message
+        if isinstance(replies, list) and replies and all(isinstance(r, str) and r.strip() for r in replies):
+            continue
         response_text = response.get("response")
         if not isinstance(response_text, str) or not response_text.strip():
             problems.append(f"{location} (item '{item_id}') has empty 'response'")

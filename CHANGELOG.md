@@ -23,6 +23,11 @@ format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Scoring for any system:** `collect.py` asks a system the companion items, `score_companion_rubric.py` scores one
   system without an ablation, and `compare_systems.py` puts scored systems in one table with the judge's reasons.
   The table is a preview, not a highscore.
+- **Conversations with several messages:** the system answers each one, and the judge scores the whole conversation.
+- **Fail-outright rules** (`fail_if`): a mistake that warmth cannot make up for sets the item to 0.
+- **Head-to-head ranking** (`duel.py`): every pair judged in both orders, by one or more judges, with an interval.
+- **Several replies per system** (`collect.py --samples`) and **other item files** (`--items`), including held-out sets
+  whose texts never appear on the comparison page. The public items do not use the new item fields yet.
 - **Any judge:** `--judge-cmd` and `--judge-name` let another model judge companion mode.
 - A pre-push hook that runs the tests first (`git config core.hooksPath .githooks`), and a test badge in the README.
 
