@@ -41,6 +41,7 @@ VALID_ARMS = {"on", "baseline"}
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TASKS_DIR = REPO_ROOT / "tasks"
+COMPANION_ITEMS = REPO_ROOT / "benchmark" / "companion-items.json"
 # Each public sample item is declared in tasks/*/sample-items.md as a header:  "## em-001 — ..."
 SAMPLE_ITEM_HEADER = re.compile(r"^##\s+([A-Za-z]+-\d+)\s+[-—]")
 
@@ -58,6 +59,19 @@ def discover_public_sample_item_ids():
             if header_match:
                 discovered_item_ids.add(header_match.group(1))
     return discovered_item_ids
+
+
+def expected_items_for(submission):
+    """(set name, item ids): the companion items if the file answers any of them, else the public samples.
+
+    Both sets are published. Checking a companion file against the samples used to reject every file that
+    the companion scorer accepts."""
+    companion = {i["id"] for i in json.loads(COMPANION_ITEMS.read_text(encoding="utf-8"))["items"]}
+    responses = submission.get("responses") if isinstance(submission, dict) else None
+    answered = {r.get("item_id") for r in responses if isinstance(r, dict)} if isinstance(responses, list) else set()
+    if answered & companion:
+        return "companion", companion
+    return "sample", discover_public_sample_item_ids()
 
 
 def validate_submission(submission, expected_item_ids):
@@ -116,7 +130,7 @@ def validate_submission(submission, expected_item_ids):
         missing_item_ids = expected_item_ids - answered_set
         if missing_item_ids:
             problems.append(
-                f"missing responses for public sample item(s): {sorted(missing_item_ids)}"
+                f"missing responses for item(s): {sorted(missing_item_ids)}"
             )
 
     return problems
@@ -150,22 +164,27 @@ def validate_file(submission_path):
         print(f"ERROR: {path} is not valid JSON: {decode_error}", file=sys.stderr)
         return 2
 
-    expected_item_ids = discover_public_sample_item_ids()
+    set_name, expected_item_ids = expected_items_for(submission)
     problems = validate_submission(submission, expected_item_ids)
     unknown_items = report_unknown_items(submission, expected_item_ids)
 
     if problems:
-        print(f"DOES NOT CONFORM: {path.name} ({len(problems)} problem(s))")
+        print(f"DOES NOT CONFORM: {path.name} ({set_name} items, {len(problems)} problem(s))")
         for problem in problems:
             print(f"  - {problem}")
         return 1
 
     arm = submission.get("arm", "?")
     answered_count = len(submission.get("responses", []))
-    print(f"CONFORMS: {path.name} (arm={arm}, {answered_count} response(s))")
+    print(f"CONFORMS: {path.name} ({set_name} items, arm={arm}, {answered_count} response(s))")
     if unknown_items:
         print(f"  note: answered non-sample item(s) (allowed): {unknown_items}")
     print("  (conformance only -- this does NOT score empathy or quality; the judge does.)")
+    if set_name == "companion":
+        print(f"  next: python benchmark/score_companion_rubric.py {submission_path}")
+    else:
+        print("  note: the sample items show the format only; no scorer here reads them. For a scored run,")
+        print("  answer the companion items: python benchmark/collect.py --help")
     return 0
 
 

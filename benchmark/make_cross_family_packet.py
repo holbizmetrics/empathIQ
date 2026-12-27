@@ -268,7 +268,7 @@ def main(argv=None) -> int:
     print(f"wrote {key_path}")
     print("      PRIVATE de-blinding key — do NOT paste it to the judge (it is gitignored).")
     print("\nNext: paste the packet .md into a NON-Claude model, save its JSON reply, then:")
-    print(f"  python benchmark/score_cross_family.py <judge-reply.json> --key {os.path.basename(key_path)}")
+    print(f'  python benchmark/score_cross_family.py <judge-reply.json> --key "{key_path}"')
     return 0
 
 

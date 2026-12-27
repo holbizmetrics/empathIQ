@@ -16,7 +16,14 @@ judge. That delta is what defends "the architecture does work" against "it's jus
 Reference architecture: **FVPA** (a values + scoped-permission + self-monitoring identity layer;
 the Constraint Principle predicts it raises security *and* relational quality together).
 
-## The submission on-ramp
+## Getting a score
+
+The scored path is **companion mode**: `benchmark/collect.py` asks your system 14 short conversations and writes the
+submission file for you. See [Score your own system](../README.md#score-your-own-system).
+
+## The submission format, by hand
+
+The sample items below show the format of the longer task items. No scorer in this repository reads them yet.
 
 You do not need the private held-out board to try a submission — answer the **public sample items**
 and check your file conforms:

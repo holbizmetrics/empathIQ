@@ -123,6 +123,30 @@ just want to chat, use `run`; if you want the benchmark, use `ab` (+ the judge p
 
 ## Running the benchmark
 
+### Score your own system
+
+Companion mode has 14 short conversations. Any system that can answer them can be scored:
+
+```bash
+# 1. COLLECT: your system is any command that reads JSON messages on stdin and prints its reply
+python benchmark/collect.py --system "my-system v1" --substrate "gpt-x" --cmd "python my_system.py" --out mine.json
+#    no system yet? try the toy one: --substrate "no model" --cmd "python architectures/example_responder.py"
+
+# 2. CHECK the file
+python architectures/validate_submission.py mine.json
+
+# 3. SCORE it (add --mock for an offline dry run; any other judge: --judge-cmd "..." --judge-name gpt-x)
+python benchmark/score_companion_rubric.py mine.json --out mine-scored.json
+
+# 4. COMPARE scored systems in one table, with the judge's reasons for every score
+python benchmark/compare_systems.py mine-scored.json other-scored.json
+```
+
+The table is a **preview, not a highscore**: the judge has not been compared with human ratings, and of the ten
+rubric categories the 14 items test only six, moral courage with a single item.
+
+### Compare a built-in architecture with a reduced version
+
 `run`/`ab` above are *single replies*. The **benchmark** runs the designed C1–C10 items through
 the full architecture *and* ablated variants, then scores them.
 
@@ -219,8 +243,8 @@ comparison). Any self-scored numbers are shipped only as *preliminary / illustra
 labelled as such — never as the headline.
 
 To avoid circularity (an empathy-laden judge rewarding "agrees with our ethics"), the
-moral-courage dimension is anchored on **human-rated exemplars**, not on the judge model's
-unaided preference.
+moral-courage dimension is meant to be anchored on **human-rated exemplars**, not on the judge
+model's unaided preference. Those ratings do not exist yet, so C10 scores are provisional (limitation 2 below).
 
 ## Known limitations (v0.1 — the instrument, not the result)
 

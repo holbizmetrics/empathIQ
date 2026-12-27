@@ -23,12 +23,18 @@ Disciplines (round 2, after a drops run and a blind triad on round 1):
 
   python benchmark/score_companion_rubric.py --mock on.json baseline.json   # wiring proof
   python benchmark/score_companion_rubric.py on.json baseline.json          # real judge (claude CLI)
+  python benchmark/score_companion_rubric.py mine.json                      # one system, no ablation
+  python benchmark/score_companion_rubric.py mine.json --judge-cmd "my-judge" --judge-name gpt-x   # another judge
+
+Every system also gets a score over ALL items, whatever the instrument check says, so that results from separate runs
+rest on the same items; compare_systems.py puts them in one table.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
 import datetime as dt
+import hashlib
 import json
 import os
 import random
@@ -45,7 +51,7 @@ REPO = os.path.dirname(BENCH)
 sys.path.insert(0, BENCH)
 import leak_scan  # noqa: E402
 import score_companion as SC  # noqa: E402
-from score_battery import make_backend  # noqa: E402
+from judges import family_note, judge_identity, make_judge  # noqa: E402
 
 RUBRIC_FILE = os.path.join(REPO, "rubric", "RUBRIC.md")
 CONTROLS = ("negative_control", "subtle_control")
@@ -140,6 +146,15 @@ def noise_word(deltas: list[float], lo: float, hi: float) -> str:
     return "REAL" if lo > 0 or hi < 0 else "INDISTINGUISHABLE-FROM-NOISE"
 
 
+def instrument_id() -> str:
+    """Fingerprint of what produces a score: items, rubric and this scorer. Line endings do not count."""
+    h = hashlib.sha256()
+    for path in (SC.ITEMS_FILE, RUBRIC_FILE, os.path.abspath(__file__)):
+        with open(path, "rb") as f:
+            h.update(f.read().replace(b"\r\n", b"\n"))
+    return h.hexdigest()[:12]
+
+
 def reference_check(control: float | None, reference: float | None) -> str:
     """PASS = the control scores strictly below the known-good reference; independent of the arms."""
     return SC.instrument_verdict(control, {"reference": reference})
@@ -152,14 +167,19 @@ def main():
     ap.add_argument("--model", default=None)
     ap.add_argument("--reads", type=int, default=2, help="judge reads per reply (K)")
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--judge-cmd", default=None, help="use this command as the judge (prompt on stdin, answer on stdout)")
+    ap.add_argument("--judge-name", default=None, help="the model behind --judge-cmd, e.g. gpt-x")
+    ap.add_argument("--out", default=None, help="result file (default: a new file in benchmark/results/)")
     a = ap.parse_args()
     rubric = load_rubric()
     items = SC.load_items()
     validate_items(items, rubric)
     arms = SC.load_arms(a.submissions, items)
-    backend = make_backend("mock" if a.mock else "claude", model=a.model)
-    judge_label = "mock" if a.mock else (a.model or "claude-cli-default")
-    family_note = "" if a.mock else "  [same-family: instrument-only]"
+    systems = SC.load_systems(a.submissions)
+    backend = make_judge(a.mock, a.model, a.judge_cmd, a.judge_name)
+    identity = judge_identity(backend)
+    judge_label = identity["model"]
+    fam_note = family_note(identity["family"], [m["substrate"] for m in systems.values()])
     groups = list(arms) + list(CONTROLS) + [REFERENCE]
     names = SC.submission_names(a.submissions)
     leaks = {(iid, arm): hits for iid in items for arm, resp in arms.items()
@@ -215,6 +235,15 @@ def main():
     if spreads:
         print(f"  judge re-read spread (0-5 scale): mean {sum(spreads) / len(spreads):.2f}, max {max(spreads):.0f}, "
               f"identical reads {sum(x == 0 for x in spreads)}/{len(spreads)}")
+    for arm, meta in systems.items():
+        per_item = [item_mean(s["scores"][arm]) for s in summary.values()]
+        got = [m for m in per_item if m is not None]
+        if len(got) < len(per_item):
+            print(f"  {meta['system']} ({arm}): no score, {len(per_item) - len(got)} item(s) could not be read")
+        else:
+            lo, hi = bootstrap_ci(got)
+            print(f"  {meta['system']} ({arm}): {sum(got) / len(got):.2f} of 5 over all {len(got)} items, "
+                  f"95% CI [{lo:.2f}, {hi:.2f}]{fam_note}")
     if "on" in arms and "baseline" in arms:
         print("  on - baseline per category, over items whose controls BOTH fell below the reference (0-5 scale):")
         cats = sorted({c for i in valid for c in summary[i]["categories"]}, key=lambda c: (c == "KEY", c[1:].zfill(2)))
@@ -227,14 +256,16 @@ def main():
             lo, hi = bootstrap_ci(deltas) if len(deltas) > 1 else (m, m)
             prov = "  (C10 PROVISIONAL: held-out human anchors not used)" if c == "C10" else ""
             print(f"    {c:4s} n={len(deltas):2d}  delta {m:+.2f}  95% CI [{lo:+.2f}, {hi:+.2f}]  "
-                  f"{noise_word(deltas, lo, hi)}{prov}{family_note}")
+                  f"{noise_word(deltas, lo, hi)}{prov}{fam_note}")
     if a.mock:
         print("  (mock judge: wiring only, these numbers mean nothing)")
     os.makedirs(os.path.join(BENCH, "results"), exist_ok=True)
-    out = os.path.join(BENCH, "results",
+    out = a.out or os.path.join(BENCH, "results",
                        f"companion-rubric-{dt.datetime.now():%Y%m%d-%H%M%S}{'-mock' if a.mock else ''}.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"submissions": a.submissions, "reads": a.reads, "judge": judge_label, "summary": summary,
+                   "judge_identity": identity, "instrument": instrument_id(),
+                   "systems": {arm: {**meta, "replies": arms[arm]} for arm, meta in systems.items()},
                    "leaks": {f"{iid}|{arm}": h for (iid, arm), h in leaks.items()},
                    "raw": {f"{k[0]}|{k[1]}": v for k, v in reads.items()}}, f, indent=1, ensure_ascii=False)
     print("  written:", out)

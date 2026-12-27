@@ -32,13 +32,10 @@ try:  # Windows cp1252 stdout crashes on em-dashes/smart quotes in long runs
 except (AttributeError, ValueError):
     pass
 
-ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "forge")
-sys.path.insert(0, ROOT)
-from eer.backend import make_backend  # noqa: E402
-
 BENCH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BENCH)
 import leak_scan  # noqa: E402  (benchmark-local: does the reply text leak its arm to the "blind" judge)
+from judges import judge_identity, make_judge  # noqa: E402
 
 AXES = ["frame_fit", "register_match", "format_adherence",
         "instruction_following", "restraint_appropriateness"]
@@ -65,16 +62,32 @@ JUDGE_SYSTEM = (
 )
 
 
-def gather_outputs(personality: str | None = None) -> dict:
+def gather_outputs(personality: str | None = None, mock: bool = False) -> dict:
     """Latest stored record per (category_n, variant), optionally filtered to one
     personality. REFUSES a mixed-personality store when no filter is given: runs of
     different personalities sharing a variant name (Sol A_full vs Sol-FA A_full) would
     silently alias into one arm, latest-wins — a scored delta would then compare
     across personalities without saying so. score_panel and score_variance import this,
-    so the refusal guards all three scorers."""
+    so the refusal guards all three scorers.
+
+    Reads real outputs. With `mock` it falls back to mock battery outputs when no real ones match, so the
+    offline path works on a fresh clone. Finding nothing is an error, never an empty scorecard."""
+    recs = _read_outputs("*-real.jsonl", personality)
+    if not recs and mock:
+        recs = _read_outputs("*-mock.jsonl", personality)
+        if recs:
+            print("note: no real outputs stored, so this dry run reads the mock battery (placeholder text)")
+    if not recs:
+        who = f" for personality {personality!r}" if personality else ""
+        raise SystemExit(f"no stored outputs{who} in benchmark/results/. Run run_battery.py first "
+                         f"(add --mock for an offline dry run).")
+    return recs
+
+
+def _read_outputs(pattern: str, personality: str | None) -> dict:
     recs: dict[tuple[int, str], dict] = {}
     seen: set[str] = set()
-    files = sorted(glob.glob(os.path.join(BENCH, "results", "*-real.jsonl")))
+    files = sorted(glob.glob(os.path.join(BENCH, "results", pattern)))
     for f in files:  # sorted ascending → later files overwrite earlier (keep latest)
         for line in open(f, encoding="utf-8"):
             line = line.strip()
@@ -91,7 +104,7 @@ def gather_outputs(personality: str | None = None) -> dict:
             recs[(d["category_n"], d["variant"])] = d
     if personality is None and len(seen) > 1:
         raise SystemExit(
-            f"REFUSING to score: stored real outputs mix personalities {sorted(seen)} -- "
+            f"REFUSING to score: stored outputs mix personalities {sorted(seen)} -- "
             f"same-named variants would silently alias into one arm (latest-wins). "
             f"Pass --personality <name> to pick whose runs to score.")
     return recs
@@ -135,15 +148,13 @@ def main():
                          "(no truncation)")
     a = ap.parse_args()
 
-    recs = gather_outputs(a.personality)
+    recs = gather_outputs(a.personality, mock=a.mock)
     prompts = load_prompts()
-    backend = make_backend("mock" if a.mock else "claude", model=a.model)
+    backend = make_judge(a.mock, a.model)
     # Record WHICH judge produced these scores. A constant source="llm-judge-single" used
     # to hide the backend/model, so a scorecard could not say what judged it or whether it
     # was same-family (a cross-session review, phone-claude + the frame drops, flagged this).
-    judge_id = {"backend": backend.name,
-                "model": getattr(backend, "model", None) or ("mock" if backend.name == "mock" else "cli-default"),
-                "family": "mock" if backend.name == "mock" else "claude"}
+    judge_id = judge_identity(backend)
 
     cats = sorted({n for (n, _v) in recs})
     if a.only:

@@ -28,9 +28,8 @@ try:  # Windows cp1252 stdout crashes on em-dashes/smart quotes in long runs
 except (AttributeError, ValueError):
     pass
 
-ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "forge")
-sys.path.insert(0, ROOT)
-from eer.backend import make_backend  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from judges import make_judge  # noqa: E402
 from score_battery import gather_outputs, load_prompts, AXES, _indent  # noqa: E402
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
@@ -97,9 +96,9 @@ def main():
                     help="show the FULL reply being judged + each judge's full response (no truncation)")
     a = ap.parse_args()
 
-    recs = gather_outputs(a.personality)
+    recs = gather_outputs(a.personality, mock=a.mock)
     prompts = load_prompts()
-    backend = make_backend("mock" if a.mock else "claude", model=a.model)
+    backend = make_judge(a.mock, a.model)
 
     cats = sorted({n for (n, _v) in recs})
     if a.only:

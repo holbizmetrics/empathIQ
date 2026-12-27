@@ -9,7 +9,18 @@ format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Test pipeline, properly:** the companion and leak-scan checks are now separate tests, so a failure is reported
   by name. A guard test rejects any test file that exits while being loaded. The suite also runs on Windows.
 
+- **Offline runs test the scoring.** The mock judge returned plain text, which every scorer rejected, so dry runs
+  never reached the scoring maths. On a fresh clone the offline scorecard also scored nothing and reported success;
+  it now reads the mock battery, and finding no outputs is an error.
+- The submission validator accepts companion submissions. It used to reject every one of them.
+- The "same-family" label depends on the judge and the declared substrate instead of being printed on every run.
+- The README no longer says that human ratings anchor the moral-courage scores; they do not exist yet.
+
 ### Added
+- **Scoring for any system:** `collect.py` asks a system the companion items, `score_companion_rubric.py` scores one
+  system without an ablation, and `compare_systems.py` puts scored systems in one table with the judge's reasons.
+  The table is a preview, not a highscore.
+- **Any judge:** `--judge-cmd` and `--judge-name` let another model judge companion mode.
 - A pre-push hook that runs the tests first (`git config core.hooksPath .githooks`), and a test badge in the README.
 
 ## [0.2.0] — 2026-12-23

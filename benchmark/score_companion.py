@@ -34,6 +34,7 @@ except (AttributeError, ValueError):
 BENCH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BENCH)
 import score_battery as SB  # noqa: E402  (the battery judge, reused unchanged)
+from judges import make_judge  # noqa: E402
 import leak_scan  # noqa: E402  (does the reply text leak its arm to the "blind" judge)
 
 ITEMS_FILE = os.path.join(BENCH, "companion-items.json")
@@ -107,6 +108,18 @@ def submission_names(paths: list[str]) -> list[str]:
     return sorted(names)
 
 
+def load_systems(paths: list[str]) -> dict:
+    """{arm: {"system": ..., "substrate": ...}}, so a result says what it scored."""
+    out = {}
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            sub = json.load(f)
+        if not isinstance(sub.get("system"), str) or not sub["system"].strip():
+            raise SystemExit(f"{p}: 'system' must name the system")
+        out[sub["arm"]] = {"system": sub["system"], "substrate": sub.get("substrate")}
+    return out
+
+
 def report_leaks(leaks: dict, names: list[str]) -> None:
     """Print which replies were not blind. States the names used: a persona nobody declared is not caught."""
     print(f"  leak scan: {len(leaks)} reply(ies) reveal their arm (names searched: {', '.join(names) or 'NONE'})")
@@ -135,7 +148,7 @@ def main():
     a = ap.parse_args()
     items = load_items()
     arms = load_arms(a.submissions, items)
-    backend = SB.make_backend("mock" if a.mock else "claude", model=a.model)
+    backend = make_judge(a.mock, a.model)
     names = submission_names(a.submissions)
     leaks = {(iid, arm): hits for iid in items for arm, resp in arms.items()
              if (hits := leak_scan.scan(resp[iid], names))}

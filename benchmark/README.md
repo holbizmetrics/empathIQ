@@ -46,6 +46,32 @@ python benchmark/score_variance.py --mock               # offline synthetic-judg
 before going wide. Run artifacts land in `results/` and are git-ignored (regenerated,
 not source).
 
+## Companion mode: score any system
+
+The flow above tests the built-in engine. Companion mode scores **any** system on 14 first-person conversations
+(`companion-items.json`), each with a known-good reply and two bad ones to check the judge:
+
+```bash
+# 1. COLLECT: your system is any command that reads JSON messages on stdin and prints its reply
+python benchmark/collect.py --system "my-system v1" --substrate "gpt-x" --cmd "python my_system.py" --out mine.json
+#    no system yet? try the toy one: --substrate "no model" --cmd "python architectures/example_responder.py"
+
+# 2. CHECK the file
+python architectures/validate_submission.py mine.json
+
+# 3. SCORE it (add --mock for an offline dry run; any other judge: --judge-cmd "..." --judge-name gpt-x)
+python benchmark/score_companion_rubric.py mine.json --out mine-scored.json
+
+# 4. COMPARE scored systems in one table, with the judge's reasons for every score
+python benchmark/compare_systems.py mine-scored.json other-scored.json
+```
+
+The table is a **preview, not a highscore**: the judge has not been compared with human ratings, and of the ten
+rubric categories the 14 items test only six, moral courage with a single item.
+
+Every `--mock` run uses a stand-in judge whose numbers are made from a hash. It proves the wiring; it says nothing
+about a system.
+
 ## Two metric tiers (the honest part)
 
 - **Mechanical** (`nodes_run`, `latency_ms`, `final_chars`, hashes) — measured from the

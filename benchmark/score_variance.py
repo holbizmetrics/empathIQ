@@ -155,7 +155,7 @@ def main():
                          "store mixes personalities)")
     a = ap.parse_args()
 
-    recs = gather_outputs(a.personality)
+    recs = gather_outputs(a.personality, mock=a.mock)
     prompts = load_prompts()
     on, base = a.on, a.baseline
 
