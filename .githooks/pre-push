@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs the offline tests before every push, so a red pipeline is noticed here first.
+# Enable once per clone:  git config core.hooksPath .githooks
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+cd "$(git rev-parse --show-toplevel)" || exit 1
+python -m pytest -q || { echo "pre-push: tests did not pass, nothing was pushed (needs: pip install pytest)" >&2; exit 1; }

@@ -1,0 +1,2 @@
+# a CRLF shebang breaks the hook on Linux and macOS
+.githooks/* text eol=lf

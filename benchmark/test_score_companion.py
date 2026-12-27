@@ -147,9 +147,18 @@ passed = sum(ok for _, ok in checks)
 print(f"RECORD: companion checks={len(checks)} passed={passed} failed={len(checks) - passed}")
 
 
-def test_all_checks_pass():
-    """pytest entry point. The checks above run on import; exiting there used to abort the whole suite."""
-    assert checks and not [name for name, ok in checks if not ok]
+def pytest_generate_tests(metafunc):
+    """One pytest test per check above, so a failure is reported by name and the count is honest."""
+    if "check_ok" in metafunc.fixturenames:
+        metafunc.parametrize("check_ok", [ok for _, ok in checks], ids=[name for name, _ in checks])
+
+
+def test_check(check_ok):
+    assert check_ok
+
+
+def test_checks_exist():
+    assert checks      # an empty list would otherwise be skipped, not failed
 
 
 if __name__ == "__main__":

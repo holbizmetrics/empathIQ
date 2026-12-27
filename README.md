@@ -1,5 +1,7 @@
 # empathIQ
 
+[![tests](https://github.com/holbizmetrics/empathIQ/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/holbizmetrics/empathIQ/actions/workflows/test.yml)
+
 **Build an empathic AI persona — then measure whether it's *actually* empathic.**
 
 empathIQ is two tools sharing one engine. Use either:

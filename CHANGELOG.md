@@ -3,6 +3,15 @@
 All notable changes to empathIQ are documented here. Versions are git tags;
 format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+- **Test pipeline, properly:** the companion and leak-scan checks are now separate tests, so a failure is reported
+  by name. A guard test rejects any test file that exits while being loaded. The suite also runs on Windows.
+
+### Added
+- A pre-push hook that runs the tests first (`git config core.hooksPath .githooks`), and a test badge in the README.
+
 ## [0.2.0] — 2026-12-23
 
 Companion mode, stricter blinding and an easier first run. **Still an instrument, not a result:** the
