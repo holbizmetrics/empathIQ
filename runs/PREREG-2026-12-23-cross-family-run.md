@@ -61,3 +61,9 @@ which has no built arm yet, and it does not show that the judge agrees with peop
 
 The key's fingerprint proves afterwards that the mapping was not changed. It does not reveal it: the key holds a
 128-bit random seed.
+
+## Addendum, 2026-12-27: on hold, no judge has scored this packet
+
+The replies in the packet were generated through the `claude` CLI with the runner's personal Claude Code instructions
+loaded. Both arms had them, but the packet is not a clean test of the architecture. It will not be given to a judge.
+A packet with fresh, isolated replies will get its own pre-registration.

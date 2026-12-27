@@ -84,7 +84,8 @@ def family(description: str | None) -> str | None:
 def judge_identity(judge) -> dict:
     label = getattr(judge, "model", None) or ("cli-default" if judge.name == "claude-cli" else judge.name)
     fam = "mock" if judge.name == "mock" else "claude" if judge.name == "claude-cli" else family(label)
-    return {"backend": judge.name, "model": label, "family": fam}
+    # results judged before isolation carry no "isolated" field, so they cannot be mixed with newer ones unnoticed
+    return {"backend": judge.name, "model": label, "family": fam, "isolated": True if judge.name == "claude-cli" else None}
 
 
 def family_note(judge_family: str | None, substrates: list) -> str:

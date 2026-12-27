@@ -18,3 +18,9 @@ on-vs-off delta.
   sensible shape; surfaced 3 instrument gaps. Headline run still owed.
 
 *(No judge-scored headline run yet — needs a different-family external judge.)*
+
+## Note, 2026-12-27: earlier real runs were not isolated
+
+Every real run recorded here before this date called the `claude` CLI with the runner's own Claude Code setup loaded
+(personal instructions, memory, hooks). It reached every arm and the judge alike, so differences between arms may still
+be informative, but none of these numbers is a clean measurement. New runs are isolated (`forge/eer/backend.py`).

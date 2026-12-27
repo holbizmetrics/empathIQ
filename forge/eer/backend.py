@@ -5,8 +5,10 @@ one persistent connection, no per-block process boot — seconds instead of the
 backend is deterministic so tests and dry-runs work fully offline."""
 from __future__ import annotations
 import hashlib
+import os
 import shutil
 import subprocess
+import tempfile
 
 
 def _smart_decode(raw: bytes | None) -> str:
@@ -21,6 +23,11 @@ def _smart_decode(raw: bytes | None) -> str:
         return raw.decode("cp1252", errors="replace")
 
 
+def _neutral_folder() -> str:
+    """Where isolated calls start. The model is told this path; on Windows the temp folder contains the user's name."""
+    return os.environ.get("PUBLIC") or tempfile.gettempdir()
+
+
 class Backend:
     name = "base"
 
@@ -29,7 +36,15 @@ class Backend:
 
 
 class ClaudeCLIBackend(Backend):
+    """One isolated `claude -p` call per prompt.
+
+    A plain `claude -p` also loads the user's own setup: personal and project CLAUDE.md files, memory, hooks,
+    plugins and tools. Until 27 December 2026 all of that reached every reply and every judgement, so a run
+    measured the system plus the notes of whoever ran it. These flags switch it off, and the call starts in a
+    neutral folder so that no project is picked up. The CLI still tells the model the date, the operating system
+    and the account's email address; nothing here can remove that."""
     name = "claude-cli"
+    ISOLATED = ("--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence")
 
     def __init__(self, model: str | None = None, timeout: int = 300) -> None:
         if not shutil.which("claude"):
@@ -38,18 +53,21 @@ class ClaudeCLIBackend(Backend):
         self.timeout = timeout
 
     def complete(self, system: str, user: str) -> str:
-        cmd = ["claude", "-p", user]
-        if system:
-            cmd += ["--append-system-prompt", system]
+        # --system-prompt replaces Claude Code's own coding-assistant prompt instead of adding to it. The text to
+        # answer goes in on stdin, so a message that starts with a dash is never read as an option.
+        cmd = ["claude", "-p", "--system-prompt", system or "You are a helpful assistant.", *self.ISOLATED]
         if self.model:
             cmd += ["--model", self.model]
         # Capture bytes and decode ourselves: the default locale codec (cp1252 on
         # Windows) crashes on non-ASCII model output (em-dashes, smart quotes) and
         # silently yields empty stdout. _smart_decode tries UTF-8 (Linux/macOS) then
         # cp1252 (Windows), so em-dashes survive instead of becoming replacement chars.
-        proc = subprocess.run(cmd, capture_output=True, timeout=self.timeout)
+        proc = subprocess.run(cmd, input=user.encode("utf-8"), capture_output=True, timeout=self.timeout,
+                              cwd=_neutral_folder())
         if proc.returncode != 0:
-            raise RuntimeError(f"claude CLI failed ({proc.returncode}): {_smart_decode(proc.stderr).strip()}")
+            why = _smart_decode(proc.stderr).strip() or _smart_decode(proc.stdout).strip()
+            hint = " (update Claude Code: isolated runs need --safe-mode)" if "unknown option" in why else ""
+            raise RuntimeError(f"claude CLI failed ({proc.returncode}): {why}{hint}")
         return _smart_decode(proc.stdout).strip()
 
 

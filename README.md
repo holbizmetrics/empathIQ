@@ -248,6 +248,9 @@ model's unaided preference. Those ratings do not exist yet, so C10 scores are pr
 
 ## Known limitations (v0.1 — the instrument, not the result)
 
+> **Results made before 27 December 2026 are not clean.** Calls through the `claude` CLI also loaded the personal
+> Claude Code instructions of whoever ran them. New runs are isolated. This affects the real runs recorded in `runs/`.
+
 v0.1 releases a *validated measuring instrument*, not a proven claim. Honestly, that means:
 
 1. **No external result yet.** The headline cross-family blind-judge run has not been run.

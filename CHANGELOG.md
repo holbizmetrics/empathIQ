@@ -9,6 +9,9 @@ format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Test pipeline, properly:** the companion and leak-scan checks are now separate tests, so a failure is reported
   by name. A guard test rejects any test file that exits while being loaded. The suite also runs on Windows.
 
+- **Runs are isolated from your own Claude Code setup.** Until now every real call through the `claude` CLI also
+  loaded the personal instructions, memory, hooks and tools of whoever ran it, for the replies and for the judge.
+  Real results made before this change are not clean measurements of a system.
 - **Offline runs test the scoring.** The mock judge returned plain text, which every scorer rejected, so dry runs
   never reached the scoring maths. On a fresh clone the offline scorecard also scored nothing and reported success;
   it now reads the mock battery, and finding no outputs is an error.
